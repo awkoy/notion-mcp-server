@@ -161,7 +161,7 @@ export const EMBED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("embed").describe("Embed block type (external URL or uploaded HTML file_upload)"),
   embed: z.union([
     z.object({
-      url: z.url().describe("External embed URL."),
+      url: z.url({ protocol: /^https?$/ }).describe("External http/https embed URL."),
       caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
     }),
     z.object({
@@ -209,15 +209,25 @@ export const COLUMN_LIST_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend
 
 export const SYNCED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("synced_block").describe("Synced block container"),
-  synced_block: z.object({
-    synced_from: z
-      .object({
-        type: z.literal("block_id").optional(),
-        block_id: notionId("block"),
-      })
-      .nullable(),
-    children: z.array(z.unknown()).max(100).optional(),
-  }),
+  synced_block: z
+    .object({
+      synced_from: z
+        .object({
+          type: z.literal("block_id").optional(),
+          block_id: notionId("block"),
+        })
+        .nullable(),
+      children: z.array(z.unknown()).max(100).optional(),
+    })
+    .superRefine((sb, ctx) => {
+      if (sb.synced_from !== null && sb.children !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["children"],
+          message: "Reference synced blocks (synced_from !== null) cannot specify children.",
+        });
+      }
+    }),
 });
 
 export const IMAGE_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({

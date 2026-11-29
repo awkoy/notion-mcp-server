@@ -150,6 +150,18 @@ describe("tabs and modern layout block schemas", () => {
       }).success
     ).toBe(true);
     expect(
+      SYNCED_BLOCK_REQUEST_SCHEMA.safeParse({
+        type: "synced_block",
+        synced_block: { synced_from: { block_id: "blk-1" }, children: [{ type: "paragraph" }] },
+      }).success
+    ).toBe(false);
+    expect(
+      EMBED_BLOCK_REQUEST_SCHEMA.safeParse({
+        type: "embed",
+        embed: { url: "javascript:alert(1)" },
+      }).success
+    ).toBe(false);
+    expect(
       EMBED_BLOCK_REQUEST_SCHEMA.safeParse({
         type: "embed",
         embed: { type: "file_upload", file_upload: { id: "fu-123" } },
