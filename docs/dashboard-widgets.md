@@ -26,10 +26,12 @@ be nested as a widget.
 
 Use `ensure_dashboard_widget` for repeated automation, first with `dry_run:true`.
 It checks the Dashboard's widget memberships; an exact name + source + view type
-+ saved filter returns action `existing`. Saved filter property IDs are normalized
-against the source schema, so filters supplied with property names also match
-their API-returned internal IDs. If the name matches but any of those
-properties differ, it fails closed with `dashboard_widget_conflict`.
++ saved filter (+ saved `sorts` and `configuration` when supplied) returns action `existing`.
+Property names and internal/encoded property IDs in filters, sorts, and supported
+configuration fields (`property_id`, `date_property_id`, `end_date_property_id`, `map_by`,
+`x_axis_property_id`, `y_axis_property_id`, `toggle_column_id`) are normalized against
+the source schema before comparing. If the name matches but any of those differ,
+it fails closed with `dashboard_widget_conflict` naming the drifted fields.
 It never assumes a name match proves the filter or source is correct.
 
 A newly created widget returns an ID even when immediate Notion readback

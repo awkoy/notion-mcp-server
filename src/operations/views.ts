@@ -196,14 +196,14 @@ async function resolveViewFilterProperties(
   }
 }
 
-// Notion often returns property IDs, not property names, in saved view filters.
-// Data source property IDs may themselves be percent-encoded in API responses.
-// Canonicalize both filters against the same source schema before declaring an
-// exact match, otherwise a safe rerun can spuriously conflict with its own view.
-function canonicalViewFilter(
-  filter: unknown,
+// Notion often returns property IDs, not property names, in saved view filters,
+// sorts, and view configurations. Data source property IDs may themselves be
+// percent-encoded in API responses. Canonicalize property selectors against the
+// same source schema before declaring an exact match, otherwise a safe rerun can
+// spuriously conflict or miss configuration/sort drift.
+function buildPropertyAliasMap(
   properties: Record<string, { id?: string }> = {}
-): string {
+): Map<string, string> {
   const decodeId = (value: string): string => {
     try { return decodeURIComponent(value); } catch { return value; }
   };
@@ -214,19 +214,64 @@ function canonicalViewFilter(
     if (config.id) aliases.set(config.id, id);
     aliases.set(id, id);
   }
-  const normalize = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(normalize);
-    if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
-        key,
-        key === "property" && typeof item === "string"
-          ? (aliases.get(item) ?? item)
-          : normalize(item),
-      ])
-    );
-  };
-  return stableStringify(normalize(filter ?? null));
+  return aliases;
+}
+
+const VIEW_CONFIG_PROPERTY_KEYS = new Set([
+  "property",
+  "property_id",
+  "date_property_id",
+  "end_date_property_id",
+  "map_by",
+  "x_axis_property_id",
+  "y_axis_property_id",
+  "toggle_column_id",
+]);
+
+function normalizePropertySelectors(
+  value: unknown,
+  aliases: Map<string, string>,
+  keys: ReadonlySet<string>
+): unknown {
+  if (Array.isArray(value)) return value.map((item) => normalizePropertySelectors(item, aliases, keys));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+      key,
+      keys.has(key) && typeof item === "string"
+        ? (aliases.get(item) ?? item)
+        : normalizePropertySelectors(item, aliases, keys),
+    ])
+  );
+}
+
+function canonicalViewFilter(
+  filter: unknown,
+  properties: Record<string, { id?: string }> = {}
+): string {
+  const aliases = buildPropertyAliasMap(properties);
+  return stableStringify(normalizePropertySelectors(filter ?? null, aliases, new Set(["property"])));
+}
+
+function canonicalViewSorts(
+  sorts: unknown,
+  properties: Record<string, { id?: string }> = {}
+): string {
+  const aliases = buildPropertyAliasMap(properties);
+  const normalized = Array.isArray(sorts)
+    ? normalizePropertySelectors(sorts, aliases, new Set(["property"]))
+    : null;
+  return stableStringify(normalized);
+}
+
+function canonicalViewConfiguration(
+  configuration: unknown,
+  properties: Record<string, { id?: string }> = {}
+): string {
+  const aliases = buildPropertyAliasMap(properties);
+  return stableStringify(
+    normalizePropertySelectors(configuration ?? null, aliases, VIEW_CONFIG_PROPERTY_KEYS)
+  );
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -692,13 +737,13 @@ register({
     );
     const fullViews = existingViews as Array<{
       id: string; name?: string; type?: string; data_source_id?: string;
-      filter?: unknown; dashboard_view_id?: string;
+      filter?: unknown; sorts?: unknown; configuration?: unknown; dashboard_view_id?: string;
     }>;
     const sameName = fullViews.filter((item) => item.name === name);
     const conflictError: OpError = {
       code: "dashboard_widget_conflict",
-      message: `Widget "${name}" exists with different source, type or filter (or is duplicated).`,
-      fix: "Inspect the existing widget and reconcile the intended source/filter before creating.",
+      message: `Widget "${name}" exists with different source, type, filter, sorts or configuration (or is duplicated).`,
+      fix: "Inspect the existing widget and reconcile the intended source, filter, sorts or configuration before creating.",
     };
     // Reject objective source/type conflicts and duplicates *before* asking
     // for a schema. Never interpret a foreign source's filter with ours.
@@ -719,7 +764,7 @@ register({
     if (pendingError && sameName.length === 0) return { ok: false, error: pendingError };
 
     const needsPropertyMapping = sameName.length === 1 &&
-      (filter != null || sameName[0].filter != null);
+      (filter != null || sameName[0].filter != null || sorts !== undefined || configuration !== undefined);
     const propertyResult = (where !== undefined || needsPropertyMapping)
       ? await resolveViewFilterProperties(notion, data_source_id)
       : { ok: true as const, properties: {} as ViewFilterProperties };
@@ -728,12 +773,26 @@ register({
     const compiled = compileViewFilter(where, filter, properties);
     if (!compiled.ok) return { ok: false, error: compiled.error };
     const expectedFilter = canonicalViewFilter(compiled.filter, properties);
+    const expectedSorts = sorts !== undefined ? canonicalViewSorts(sorts, properties) : undefined;
+    const expectedConfig = configuration !== undefined ? canonicalViewConfiguration(configuration, properties) : undefined;
+    const driftFields = (item: (typeof fullViews)[number]): string[] => {
+      const drifted: string[] = [];
+      if (canonicalViewFilter(item.filter, properties) !== expectedFilter) drifted.push("filter");
+      if (expectedSorts !== undefined && canonicalViewSorts(item.sorts, properties) !== expectedSorts) drifted.push("sorts");
+      if (expectedConfig !== undefined && canonicalViewConfiguration(item.configuration, properties) !== expectedConfig) drifted.push("configuration");
+      return drifted;
+    };
     const matches = sameName.filter((item) =>
       item.type === type && item.data_source_id === data_source_id &&
-      canonicalViewFilter(item.filter, properties) === expectedFilter
+      driftFields(item).length === 0
     );
-    if (sameName.length === 1 && matches.length === 0)
-      return { ok: false, error: conflictError };
+    if (sameName.length === 1 && matches.length === 0) {
+      const drifted = driftFields(sameName[0]);
+      return { ok: false, error: {
+        ...conflictError,
+        message: `Widget "${name}" exists with drifted ${drifted.join(", ")}.`,
+      } };
+    }
     if (matches.length === 1) {
       pendingDashboardWidgetIds.delete(pendingKey);
       return {

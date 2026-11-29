@@ -572,4 +572,69 @@ describe("ensure_dashboard_widget", () => {
       },
     });
   });
+
+  it("reuses a widget when sorts and configuration match across encoded/raw property IDs, and detects configuration/sort drift", async () => {
+    stub.dataSources.retrieve.mockResolvedValue({
+      id: "source-1",
+      properties: {
+        Status: { id: "%3DV%5BM", type: "status" },
+        Due: { id: "due_id", type: "date" },
+      },
+    });
+    const savedWidget = {
+      id: "w-cfg",
+      name: "Open Items",
+      type: "calendar",
+      data_source_id: "source-1",
+      filter: null,
+      sorts: [{ property: "=V[M", direction: "ascending" }],
+      configuration: { type: "calendar", date_property_id: "due_id", view_range: "month" },
+      dashboard_view_id: "dash-1",
+    };
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === "dash-1"
+        ? { ...dashboard(), configuration: { rows: [{ widgets: [{ view_id: "w-cfg" }] }] } }
+        : savedWidget
+    );
+
+    const matched = await dispatch("ensure_dashboard_widget", {
+      view_id: "dash-1",
+      data_source_id: "source-1",
+      name: "Open Items",
+      type: "calendar",
+      sorts: [{ property: "Status", direction: "ascending" }],
+      configuration: { type: "calendar", date_property_id: "Due", view_range: "month" },
+      dry_run: false,
+    });
+    expect(matched).toMatchObject({ ok: true, data: { action: "existing", widget: { id: "w-cfg" } } });
+
+    const configDrift = await dispatch("ensure_dashboard_widget", {
+      view_id: "dash-1",
+      data_source_id: "source-1",
+      name: "Open Items",
+      type: "calendar",
+      sorts: [{ property: "Status", direction: "ascending" }],
+      configuration: { type: "calendar", date_property_id: "Due", view_range: "week" },
+      dry_run: false,
+    });
+    expect(configDrift).toMatchObject({
+      ok: false,
+      error: { code: "dashboard_widget_conflict", message: expect.stringContaining("configuration") },
+    });
+
+    const sortDrift = await dispatch("ensure_dashboard_widget", {
+      view_id: "dash-1",
+      data_source_id: "source-1",
+      name: "Open Items",
+      type: "calendar",
+      sorts: [{ property: "Status", direction: "descending" }],
+      configuration: { type: "calendar", date_property_id: "Due", view_range: "month" },
+      dry_run: false,
+    });
+    expect(sortDrift).toMatchObject({
+      ok: false,
+      error: { code: "dashboard_widget_conflict", message: expect.stringContaining("sorts") },
+    });
+    expect(stub.views.create).not.toHaveBeenCalled();
+  });
 });
