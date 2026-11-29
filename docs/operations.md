@@ -97,6 +97,40 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
+// native tab container & asymmetric columns with append_blocks
+{
+  "operation": "append_blocks",
+  "payload": {
+    "block_id": "<page-id>",
+    "children": [
+      {
+        "type": "tab",
+        "tab": {
+          "children": [
+            {
+              "type": "paragraph",
+              "paragraph": {
+                "rich_text": [{ "type": "text", "text": { "content": "Overview" } }],
+                "children": [
+                  {
+                    "type": "column_list",
+                    "column_list": {
+                      "children": [
+                        { "type": "column", "column": { "width_ratio": 0.35, "children": [{ "type": "equation", "equation": { "expression": "a^2 + b^2 = c^2" } }] } },
+                        { "type": "column", "column": { "width_ratio": 0.65, "children": [{ "type": "synced_block", "synced_block": { "synced_from": null, "children": [] } }] } }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
+
 // upload a file and place it on a page in one call
 {
   "operation": "upload_file",

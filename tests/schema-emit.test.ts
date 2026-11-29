@@ -1,4 +1,12 @@
-import { BLOCK_INPUT_SCHEMA } from "../src/schema/blocks.js";
+import {
+  BLOCK_INPUT_SCHEMA,
+  COLUMN_LIST_BLOCK_REQUEST_SCHEMA,
+  EMBED_BLOCK_REQUEST_SCHEMA,
+  EQUATION_BLOCK_REQUEST_SCHEMA,
+  SYNCED_BLOCK_REQUEST_SCHEMA,
+  TAB_BLOCK_REQUEST_SCHEMA,
+  TEXT_BLOCK_REQUEST_SCHEMA,
+} from "../src/schema/blocks.js";
 import { describe, it, expect } from "vitest";
 import { z } from "zod";
 import { emitJsonSchema, registerSharedRef } from "../src/schema/emit.js";
@@ -76,5 +84,76 @@ describe("BLOCK_INPUT_SCHEMA", () => {
 
   it("rejects a block with no type", () => {
     expect(BLOCK_INPUT_SCHEMA.safeParse({ paragraph: {} }).success).toBe(false);
+  });
+});
+
+describe("tabs and modern layout block schemas", () => {
+  it("validates native tab blocks with paragraph items and nested children", () => {
+    const tab = {
+      type: "tab",
+      tab: {
+        children: [
+          {
+            type: "paragraph",
+            paragraph: {
+              rich_text: [{ type: "text", text: { content: "Summary" } }],
+              icon: { type: "emoji", emoji: "📋" },
+              children: [{ type: "paragraph", paragraph: { rich_text: [{ type: "text", text: { content: "Body" } }] } }],
+            },
+          },
+        ],
+      },
+    };
+    expect(TAB_BLOCK_REQUEST_SCHEMA.safeParse(tab).success).toBe(true);
+    expect(TEXT_BLOCK_REQUEST_SCHEMA.safeParse(tab).success).toBe(true);
+    expect(TAB_BLOCK_REQUEST_SCHEMA.safeParse({ type: "tab", tab: { children: [] } }).success).toBe(false);
+  });
+
+  it("validates column_list with asymmetric width_ratio and rejects sum > 1", () => {
+    const okCols = {
+      type: "column_list",
+      column_list: {
+        children: [
+          { type: "column", column: { width_ratio: 0.3, children: [] } },
+          { type: "column", column: { width_ratio: 0.7, children: [] } },
+        ],
+      },
+    };
+    expect(COLUMN_LIST_BLOCK_REQUEST_SCHEMA.safeParse(okCols).success).toBe(true);
+    expect(
+      COLUMN_LIST_BLOCK_REQUEST_SCHEMA.safeParse({
+        type: "column_list",
+        column_list: {
+          children: [
+            { type: "column", column: { width_ratio: 0.6, children: [] } },
+            { type: "column", column: { width_ratio: 0.6, children: [] } },
+          ],
+        },
+      }).success
+    ).toBe(false);
+    expect(
+      COLUMN_LIST_BLOCK_REQUEST_SCHEMA.safeParse({
+        type: "column_list",
+        column_list: { children: [{ type: "column", column: { children: [] } }] },
+      }).success
+    ).toBe(false);
+  });
+
+  it("validates equation, synced_block, and file_upload/url embed blocks", () => {
+    expect(
+      EQUATION_BLOCK_REQUEST_SCHEMA.safeParse({ type: "equation", equation: { expression: "E = mc^2" } }).success
+    ).toBe(true);
+    expect(
+      SYNCED_BLOCK_REQUEST_SCHEMA.safeParse({
+        type: "synced_block",
+        synced_block: { synced_from: null, children: [] },
+      }).success
+    ).toBe(true);
+    expect(
+      EMBED_BLOCK_REQUEST_SCHEMA.safeParse({
+        type: "embed",
+        embed: { type: "file_upload", file_upload: { id: "fu-123" } },
+      }).success
+    ).toBe(true);
   });
 });

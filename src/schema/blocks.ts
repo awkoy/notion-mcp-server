@@ -5,6 +5,7 @@ import { RICH_TEXT_ITEM_REQUEST_SCHEMA } from "./rich-text.js";
 import { preprocessJson } from "./preprocess.js";
 import { LANGUAGE_SCHEMA } from "./lang.js";
 import { EXTERNAL_FILE_SCHEMA, FILE_UPLOAD_SCHEMA } from "./file.js";
+import { notionId } from "./id.js";
 
 // Only `type` is a request field. `object`, `created_time`, `has_children`,
 // `archived` … are what Notion echoes back, and listing them in every block
@@ -22,7 +23,10 @@ export const TEXT_BLOCK_BASE_REQUEST_SCHEMA = z.object({
 
 export const PARAGRAPH_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("paragraph").describe("Paragraph block type"),
-  paragraph: TEXT_BLOCK_BASE_REQUEST_SCHEMA.describe("Paragraph block content"),
+  paragraph: TEXT_BLOCK_BASE_REQUEST_SCHEMA.extend({
+    icon: ICON_SCHEMA.optional().describe("Optional tab label icon (used for paragraph items inside a tab block)."),
+    children: z.array(z.unknown()).optional(),
+  }).describe("Paragraph block content"),
 });
 
 export const HEADING1_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
@@ -65,11 +69,23 @@ export const HEADING4_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   }).describe("Heading 4 block content"),
 });
 
+export const TAB_ITEM_BLOCK_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
+  type: z.literal("paragraph").describe("Each tab panel is a paragraph block (with optional icon and nested children)."),
+  paragraph: TEXT_BLOCK_BASE_REQUEST_SCHEMA.extend({
+    icon: ICON_SCHEMA.optional().describe("Icon rendered on the tab label."),
+    children: z.array(z.unknown()).optional().describe("Nested blocks inside this tab panel."),
+  }),
+});
+
 export const TAB_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
-  type: z.literal("tab").describe("Tab block type"),
+  type: z.literal("tab").describe("Native tab container block"),
   tab: z
     .object({
-      icon: ICON_SCHEMA.optional(),
+      children: z
+        .array(TAB_ITEM_BLOCK_SCHEMA)
+        .min(1)
+        .max(100)
+        .describe("One or more paragraph blocks representing each tab and its panel children."),
     })
     .describe("Tab block content"),
 });
@@ -82,7 +98,11 @@ export const QUOTE_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
 export const CALLOUT_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("callout").describe("Callout block type"),
   callout: TEXT_BLOCK_BASE_REQUEST_SCHEMA.extend({
-    icon: ICON_SCHEMA.optional().describe("Icon for the callout"),
+    icon: ICON_SCHEMA.refine(
+      (ic) => (ic as { type?: string }).type !== "file_upload",
+      { message: "Callout blocks do not support file_upload icons; use emoji, custom_emoji, icon, or external." }
+    ).optional().describe("Icon for the callout"),
+    children: z.array(z.unknown()).optional(),
   }).describe("Callout block content"),
 });
 
@@ -137,6 +157,69 @@ const IMAGE_CAPTION = {
     .describe("Image caption"),
 };
 
+export const EMBED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
+  type: z.literal("embed").describe("Embed block type (external URL or uploaded HTML file_upload)"),
+  embed: z.union([
+    z.object({
+      url: z.url().describe("External embed URL."),
+      caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
+    }),
+    z.object({
+      type: z.literal("file_upload").optional(),
+      file_upload: z.object({ id: notionId().describe("Uploaded file_upload ID.") }),
+      caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
+    }),
+  ]),
+});
+
+export const EQUATION_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
+  type: z.literal("equation").describe("Equation block type"),
+  equation: z.object({
+    expression: z.string().min(1).describe("KaTeX math expression."),
+  }),
+});
+
+export const COLUMN_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
+  type: z.literal("column").describe("Column block inside a column_list container"),
+  column: z.object({
+    width_ratio: z.number().gt(0).lt(1).optional().describe("Column width ratio (0 < width_ratio < 1)."),
+    children: z.array(z.unknown()).max(100).describe("Blocks placed inside this column."),
+  }),
+});
+
+export const COLUMN_LIST_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
+  type: z.literal("column_list").describe("Column list layout container (at least 2 columns)"),
+  column_list: z
+    .object({
+      children: z.array(COLUMN_BLOCK_REQUEST_SCHEMA).min(2).max(100),
+    })
+    .superRefine((cl, ctx) => {
+      const ratios = cl.children
+        .map((c) => c.column.width_ratio)
+        .filter((r): r is number => typeof r === "number");
+      if (ratios.length > 0 && ratios.reduce((a, b) => a + b, 0) > 1.0001) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["children"],
+          message: "Sum of column width_ratio values cannot exceed 1.",
+        });
+      }
+    }),
+});
+
+export const SYNCED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
+  type: z.literal("synced_block").describe("Synced block container"),
+  synced_block: z.object({
+    synced_from: z
+      .object({
+        type: z.literal("block_id").optional(),
+        block_id: notionId("block"),
+      })
+      .nullable(),
+    children: z.array(z.unknown()).max(100).optional(),
+  }),
+});
+
 export const IMAGE_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("image").describe("Image block type"),
   image: z
@@ -166,8 +249,12 @@ export const TEXT_BLOCK_REQUEST_SCHEMA = z.preprocess(
       DIVIDER_BLOCK_REQUEST_SCHEMA,
       IMAGE_BLOCK_REQUEST_SCHEMA,
       TAB_BLOCK_REQUEST_SCHEMA,
+      EMBED_BLOCK_REQUEST_SCHEMA,
+      EQUATION_BLOCK_REQUEST_SCHEMA,
+      COLUMN_LIST_BLOCK_REQUEST_SCHEMA,
+      SYNCED_BLOCK_REQUEST_SCHEMA,
     ])
-    .describe("Union of all possible text block request types")
+    .describe("Union of all possible text and layout block request types")
 );
 
 
