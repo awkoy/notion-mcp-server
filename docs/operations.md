@@ -97,6 +97,17 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
+// update page presentation (native Notion icon, cover, lock) or properties via update_page
+{
+  "operation": "update_page",
+  "payload": {
+    "page_id": "<page-id>",
+    "icon": { "type": "icon", "icon": { "name": "gavel", "color": "blue" } },
+    "cover": { "type": "external", "external": { "url": "https://example.com/cover.png" } },
+    "is_locked": false
+  }
+}
+
 // upload a file and place it on a page in one call
 {
   "operation": "upload_file",

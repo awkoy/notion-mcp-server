@@ -4,6 +4,7 @@ import type { PageObjectResponse } from "@notionhq/client";
 import { getClient } from "../services/notion.js";
 import { clearWrite } from "../services/call-context.js";
 import { register } from "./registry.js";
+import { destructiveGroupBlocked } from "./access.js";
 import { tryHandler } from "../utils/handler.js";
 import { toErrorEnvelope } from "../utils/error.js";
 import {
@@ -148,6 +149,17 @@ const CreatePageParams = z
       .describe("Create the page from a Notion template. The API forbids `markdown`/`children` alongside a template; only data_source_id parents support templates."),
     icon: ICON_SCHEMA.nullable().optional(),
     cover: FILE_SCHEMA.nullable().optional(),
+    position: z
+      .discriminatedUnion("type", [
+        z.object({ type: z.literal("page_start") }).strict(),
+        z.object({ type: z.literal("page_end") }).strict(),
+        z.object({
+          type: z.literal("after_block"),
+          after_block: z.object({ id: notionId("block") }),
+        }).strict(),
+      ])
+      .optional()
+      .describe("Insertion position under a page_id parent: page_start, page_end, or after_block."),
     notifications: NOTIFICATIONS,
     filter_properties: FILTER_PROPERTIES,
     verbose: VERBOSE,
@@ -267,6 +279,7 @@ register({
       ...(params.template ? { template: params.template } : {}),
       ...(params.icon !== undefined ? { icon: params.icon } : {}),
       ...(params.cover !== undefined ? { cover: params.cover } : {}),
+      ...(params.position !== undefined ? { position: params.position } : {}),
       ...(params.notifications ? { notifications: params.notifications } : {}),
       ...filterPropertiesQuery(params.filter_properties, !params.verbose),
     };
@@ -511,6 +524,95 @@ register({
       })
     );
     return withWarnings({ ok: true, data: slimPage(response, verbose ?? false) }, prepared.warnings);
+  }),
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// update_page
+// ──────────────────────────────────────────────────────────────────────────
+
+const UpdatePageParams = z.object({
+  page_id: notionId(),
+  properties: z
+    .record(z.string(), PROPERTY_VALUE_SCHEMA)
+    .optional()
+    .describe("Optional property updates (same shorthand/typed format as set_page_properties)."),
+  icon: ICON_SCHEMA.nullable().optional().describe("Set or clear (null) page icon (emoji, custom_emoji, native icon, external, or file_upload)."),
+  cover: FILE_SCHEMA.nullable().optional().describe("Set or clear (null) page cover image (external or file_upload)."),
+  is_locked: z.boolean().optional().describe("Lock or unlock the page in Notion UI."),
+  template: z
+    .object({
+      type: z.enum(["default", "template_id"]),
+      template_id: notionId().optional(),
+      timezone: z.string().optional(),
+    })
+    .optional()
+    .describe("Apply a data source template onto this page."),
+  erase_content: z
+    .boolean()
+    .optional()
+    .describe("Danger: erase all block content inside the page before applying updates or template."),
+  notifications: NOTIFICATIONS,
+  filter_properties: FILTER_PROPERTIES,
+  verbose: VERBOSE,
+}).refine((v) => !(v.template?.type === "template_id" && !v.template.template_id), {
+  message: "template.template_id is required when template.type is 'template_id'.",
+});
+
+register({
+  name: "update_page",
+  access: "write",
+  domain: "pages",
+  description:
+    "Update page presentation and properties (icon, cover, is_locked, template, erase_content, and properties). Prefer this for icons/covers/locking; set erase_content:true only to wipe existing page content.",
+  batchable: true,
+  schema: UpdatePageParams,
+  destructiveWhen: (item) =>
+    item.erase_content === true
+      ? "It sets erase_content=true, wiping all block content on the target page."
+      : null,
+  example: {
+    page_id: "<page-id>",
+    icon: { type: "icon", icon: { name: "gavel", color: "blue" } },
+    is_locked: false,
+  },
+  handler: tryHandler(async ({
+    page_id, properties, icon, cover, is_locked, template, erase_content,
+    notifications, filter_properties, verbose,
+  }) => {
+    if (erase_content === true && destructiveGroupBlocked()) {
+      return {
+        ok: false,
+        error: {
+          code: "operation_not_allowed",
+          message: `erase_content: true wipes all block content on ${page_id}, and NOTION_BLOCKED_OPERATIONS blocks destructive operations on this server.`,
+          fix: "Omit erase_content (or set it false), or allow destructive operations.",
+        },
+      };
+    }
+    let preparedProperties: Record<string, unknown> | undefined;
+    let warnings: string[] = [];
+    if (properties !== undefined) {
+      const prepared = await prepareProperties(properties, () => rowSchemaForPage(page_id));
+      if (!prepared.ok) return prepared;
+      preparedProperties = prepared.properties;
+      warnings = prepared.warnings;
+    }
+    const notion = await getClient();
+    const response = await notion.pages.update(
+      asSdk<UpdatePageBody>({
+        page_id,
+        ...(preparedProperties !== undefined ? { properties: preparedProperties } : {}),
+        ...(icon !== undefined ? { icon } : {}),
+        ...(cover !== undefined ? { cover } : {}),
+        ...(is_locked !== undefined ? { is_locked } : {}),
+        ...(template !== undefined ? { template } : {}),
+        ...(erase_content !== undefined ? { erase_content } : {}),
+        ...(notifications ? { notifications } : {}),
+        ...filterPropertiesQuery(filter_properties, !verbose),
+      })
+    );
+    return withWarnings({ ok: true, data: slimPage(response, verbose ?? false) }, warnings);
   }),
 });
 

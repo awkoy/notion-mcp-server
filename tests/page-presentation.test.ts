@@ -1,0 +1,123 @@
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const notionStub = {
+  dataSources: { retrieve: vi.fn() },
+  pages: {
+    create: vi.fn(),
+    retrieve: vi.fn(),
+    update: vi.fn(),
+  },
+};
+
+vi.mock("../src/services/notion.js", () => ({
+  getClient: async () => notionStub,
+}));
+
+import { initOperations } from "../src/operations/index.js";
+import { dispatch } from "../src/dispatch/index.js";
+import { CALLOUT_ICON_SCHEMA, ICON_SCHEMA } from "../src/schema/icon.js";
+
+beforeAll(async () => {
+  await initOperations();
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+afterEach(() => {
+  delete process.env.NOTION_BLOCKED_OPERATIONS;
+});
+
+describe("native icons and page presentation parity", () => {
+  it("accepts all 5 official icon types on ICON_SCHEMA and excludes file_upload on CALLOUT_ICON_SCHEMA", () => {
+    const icons = [
+      { type: "emoji", emoji: "⚖️" },
+      { type: "custom_emoji", custom_emoji: { id: "emo-1", name: "scale" } },
+      { type: "icon", icon: { name: "gavel", color: "blue" } },
+      { type: "external", external: { url: "https://example.com/icon.png" } },
+      { type: "file_upload", file_upload: { id: "fu-icon-1" } },
+    ] as const;
+
+    for (const ic of icons) {
+      expect(ICON_SCHEMA.safeParse(ic).success).toBe(true);
+    }
+    expect(CALLOUT_ICON_SCHEMA.safeParse({ type: "icon", icon: { name: "info", color: "purple" } }).success).toBe(true);
+    expect(CALLOUT_ICON_SCHEMA.safeParse({ type: "file_upload", file_upload: { id: "fu-icon-1" } }).success).toBe(false);
+  });
+
+  it("updates page icon, cover, lock state, and template via update_page", async () => {
+    notionStub.pages.update.mockResolvedValue({
+      object: "page",
+      id: "p-1",
+      url: "https://notion.so/p-1",
+      parent: { type: "page_id", page_id: "p-root" },
+      icon: { type: "icon", icon: { name: "gavel", color: "blue" } },
+      properties: {
+        title: { id: "title", type: "title", title: [{ plain_text: "Case Home" }] },
+      },
+    } as any);
+
+    const res = await dispatch("update_page", {
+      page_id: "p-1",
+      icon: { type: "icon", icon: { name: "gavel", color: "blue" } },
+      cover: { type: "external", external: { url: "https://example.com/banner.png" } },
+      is_locked: true,
+      template: { type: "default", timezone: "America/Chicago" },
+    });
+
+    expect(res).toMatchObject({ ok: true, data: { id: "p-1", icon: "icon" } });
+    expect(notionStub.pages.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page_id: "p-1",
+        icon: { type: "icon", icon: { name: "gavel", color: "blue" } },
+        cover: { type: "external", external: { url: "https://example.com/banner.png" } },
+        is_locked: true,
+        template: { type: "default", timezone: "America/Chicago" },
+      })
+    );
+  });
+
+  it("blocks update_page erase_content=true when NOTION_BLOCKED_OPERATIONS includes destructive", async () => {
+    process.env.NOTION_BLOCKED_OPERATIONS = "destructive";
+    const blocked = await dispatch("update_page", {
+      page_id: "p-1",
+      erase_content: true,
+    });
+    expect(blocked).toMatchObject({ ok: false, error: { code: "operation_not_allowed" } });
+    expect(notionStub.pages.update).not.toHaveBeenCalled();
+
+    notionStub.pages.update.mockResolvedValue({
+      object: "page",
+      id: "p-1",
+      url: "https://notion.so/p-1",
+      parent: { type: "page_id", page_id: "p-root" },
+      properties: { title: { id: "title", type: "title", title: [{ plain_text: "Home" }] } },
+    } as any);
+    const allowed = await dispatch("update_page", { page_id: "p-1", is_locked: false });
+    expect(allowed).toMatchObject({ ok: true });
+  });
+
+  it("forwards position on create_page under page_id parents", async () => {
+    notionStub.pages.create.mockResolvedValue({
+      object: "page",
+      id: "p-new",
+      url: "https://notion.so/p-new",
+      parent: { type: "page_id", page_id: "p-root" },
+      properties: { title: { id: "title", type: "title", title: [{ plain_text: "Positioned" }] } },
+    } as any);
+    const res = await dispatch("create_page", {
+      parent: { type: "page_id", page_id: "p-root" },
+      title: "Positioned",
+      icon: { type: "custom_emoji", custom_emoji: { id: "ce-1" } },
+      position: { type: "page_start" },
+    });
+    expect(res).toMatchObject({ ok: true, data: { id: "p-new" } });
+    expect(notionStub.pages.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        position: { type: "page_start" },
+        icon: { type: "custom_emoji", custom_emoji: { id: "ce-1" } },
+      })
+    );
+  });
+});
