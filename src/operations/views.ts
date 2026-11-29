@@ -666,6 +666,11 @@ register({
       code: "missing_view_config", message: `A ${type} widget needs configuration.`,
       fix: `Pass configuration with ${REQUIRES_CONFIG[type]}.`,
     } };
+    if (configuration !== undefined && configuration.type !== type) return { ok: false, error: {
+      code: "configuration_type_mismatch",
+      message: `Widget type is "${type}", but configuration.type is "${configuration.type}".`,
+      fix: `Set configuration.type to "${type}" or match the widget view type.`,
+    } };
     const conflict = viewFilterConflict(where, filter);
     if (conflict) return { ok: false, error: conflict };
     const notion = await getClient();

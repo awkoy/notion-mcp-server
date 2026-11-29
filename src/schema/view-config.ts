@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { notionId } from "./id.js";
 
 export const VIEW_TYPES = [
   "table",
@@ -351,8 +350,5 @@ export const VIEW_CONFIGURATION_SCHEMA = z
     CHART_VIEW_CONFIG_SCHEMA,
   ])
   .describe(
-    "Typed Notion view configuration matching `type` (table, board, calendar, timeline, gallery, list, map, form, chart). Note: notionId marker check."
+    "Typed Notion view configuration matching `type` (table, board, calendar, timeline, gallery, list, map, form, chart)."
   );
-
-// Keep import used cleanly if needed in future ID fields.
-export type NotionViewId = z.infer<ReturnType<typeof notionId>>;
