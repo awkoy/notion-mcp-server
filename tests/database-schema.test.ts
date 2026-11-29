@@ -40,6 +40,21 @@ describe("relation database property schema", () => {
     };
     expect(RELATION_DB_PROPERTY_SCHEMA.parse(dual)).toEqual(dual);
     expect(
+      RELATION_DB_PROPERTY_SCHEMA.parse({
+        type: "relation",
+        relation: { data_source_id: "ds-target" },
+      })
+    ).toEqual({
+      type: "relation",
+      relation: { data_source_id: "ds-target", single_property: {} },
+    });
+    expect(
+      RELATION_DB_PROPERTY_SCHEMA.safeParse({
+        type: "relation",
+        relation: { data_source_id: "ds-target", type: "dual_property" },
+      }).success
+    ).toBe(false);
+    expect(
       RELATION_DB_PROPERTY_SCHEMA.safeParse({
         type: "relation",
         relation: {

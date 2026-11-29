@@ -157,52 +157,73 @@ export const FORMULA_DB_PROPERTY_SCHEMA = z.object({
 });
 
 // 14. Relation property (single-direction or reciprocal dual_property)
+const RELATION_CONFIG_INNER = z
+  .object({
+    data_source_id: notionId()
+      .describe("The ID of the data source this relation refers to"),
+    type: z
+      .enum(["single_property", "dual_property"])
+      .optional()
+      .describe("Relation directionality type."),
+    synced_property_name: z
+      .string()
+      .optional()
+      .describe("Synced property name"),
+    synced_property_id: z.string().optional().describe("Synced property ID"),
+    single_property: z.record(z.string(), z.never()).optional().describe(
+      "Single-direction relation marker `{}`."
+    ),
+    dual_property: z
+      .object({
+        synced_property_name: z.string().optional(),
+        synced_property_id: z.string().optional(),
+      })
+      .optional()
+      .describe("Reciprocal dual-property relation configuration."),
+  })
+  .superRefine((rel, ctx) => {
+    if (rel.single_property !== undefined && rel.dual_property !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Pass either single_property or dual_property, not both.",
+      });
+    }
+    if (rel.type === "single_property" && rel.dual_property !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "type='single_property' cannot be combined with dual_property.",
+      });
+    }
+    if (rel.type === "dual_property" && rel.dual_property === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["dual_property"],
+        message: "type='dual_property' requires a dual_property object (e.g. {} or { synced_property_name }).",
+      });
+    }
+    if (rel.single_property === undefined && rel.dual_property === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Relation requires single_property: {} or dual_property: { ... }.",
+      });
+    }
+  });
+
 export const RELATION_DB_PROPERTY_SCHEMA = z.object({
   type: z.literal("relation").describe("Relation property type"),
   relation: z
-    .object({
-      data_source_id: notionId()
-        .describe("The ID of the data source this relation refers to"),
-      type: z
-        .enum(["single_property", "dual_property"])
-        .optional()
-        .describe("Relation directionality type."),
-      synced_property_name: z
-        .string()
-        .optional()
-        .describe("Synced property name"),
-      synced_property_id: z.string().optional().describe("Synced property ID"),
-      single_property: z.record(z.string(), z.never()).optional().describe(
-        "Single-direction relation marker `{}`."
-      ),
-      dual_property: z
-        .object({
-          synced_property_name: z.string().optional(),
-          synced_property_id: z.string().optional(),
-        })
-        .optional()
-        .describe("Reciprocal dual-property relation configuration."),
-    })
-    .superRefine((rel, ctx) => {
-      if (rel.single_property !== undefined && rel.dual_property !== undefined) {
-        ctx.addIssue({
-          code: "custom",
-          message: "Pass either single_property or dual_property, not both.",
-        });
+    .preprocess((raw) => {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+      const relObj = raw as Record<string, unknown>;
+      if (
+        relObj.single_property === undefined &&
+        relObj.dual_property === undefined &&
+        relObj.type !== "dual_property"
+      ) {
+        return { ...relObj, single_property: {} };
       }
-      if (rel.type === "single_property" && rel.dual_property !== undefined) {
-        ctx.addIssue({
-          code: "custom",
-          message: "type='single_property' cannot be combined with dual_property.",
-        });
-      }
-      if (rel.type === "dual_property" && rel.single_property !== undefined) {
-        ctx.addIssue({
-          code: "custom",
-          message: "type='dual_property' cannot be combined with single_property.",
-        });
-      }
-    })
+      return raw;
+    }, RELATION_CONFIG_INNER)
     .describe("Relation property configuration"),
   description: z.string().optional().describe("Property description"),
 });
