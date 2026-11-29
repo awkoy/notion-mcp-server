@@ -228,21 +228,46 @@ const VIEW_CONFIG_PROPERTY_KEYS = new Set([
   "toggle_column_id",
 ]);
 
+const RESPONSE_ONLY_CONFIG_KEYS = new Set([
+  "property_name",
+  "date_property_name",
+  "end_date_property_name",
+  "map_by_property_name",
+]);
+
 function normalizePropertySelectors(
   value: unknown,
   aliases: Map<string, string>,
-  keys: ReadonlySet<string>
+  keys: ReadonlySet<string>,
+  options?: { stripResponseOnly?: boolean; stripReferenceLineIds?: boolean }
 ): unknown {
-  if (Array.isArray(value)) return value.map((item) => normalizePropertySelectors(item, aliases, keys));
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizePropertySelectors(item, aliases, keys, options));
+  }
   if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+  const entries: Array<[string, unknown]> = [];
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (options?.stripResponseOnly && RESPONSE_ONLY_CONFIG_KEYS.has(key)) continue;
+    if (key === "reference_lines" && Array.isArray(item) && options?.stripReferenceLineIds) {
+      entries.push([
+        key,
+        item.map((line) => {
+          if (!line || typeof line !== "object" || Array.isArray(line)) return line;
+          const { id: _dropId, ...rest } = line as Record<string, unknown>;
+          void _dropId;
+          return rest;
+        }),
+      ]);
+      continue;
+    }
+    entries.push([
       key,
       keys.has(key) && typeof item === "string"
         ? (aliases.get(item) ?? item)
-        : normalizePropertySelectors(item, aliases, keys),
-    ])
-  );
+        : normalizePropertySelectors(item, aliases, keys, options),
+    ]);
+  }
+  return Object.fromEntries(entries);
 }
 
 function canonicalViewFilter(
@@ -257,20 +282,22 @@ function canonicalViewSorts(
   sorts: unknown,
   properties: Record<string, { id?: string }> = {}
 ): string {
+  if (!Array.isArray(sorts) || sorts.length === 0) return stableStringify(null);
   const aliases = buildPropertyAliasMap(properties);
-  const normalized = Array.isArray(sorts)
-    ? normalizePropertySelectors(sorts, aliases, new Set(["property"]))
-    : null;
-  return stableStringify(normalized);
+  return stableStringify(normalizePropertySelectors(sorts, aliases, new Set(["property"])));
 }
 
 function canonicalViewConfiguration(
   configuration: unknown,
-  properties: Record<string, { id?: string }> = {}
+  properties: Record<string, { id?: string }> = {},
+  stripReferenceLineIds = true
 ): string {
   const aliases = buildPropertyAliasMap(properties);
   return stableStringify(
-    normalizePropertySelectors(configuration ?? null, aliases, VIEW_CONFIG_PROPERTY_KEYS)
+    normalizePropertySelectors(configuration ?? null, aliases, VIEW_CONFIG_PROPERTY_KEYS, {
+      stripResponseOnly: true,
+      stripReferenceLineIds,
+    })
   );
 }
 
