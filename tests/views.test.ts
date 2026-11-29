@@ -5,7 +5,7 @@ const calls: Call[] = [];
 
 const notionStub = {
   pages: { retrieve: vi.fn() },
-  databases: { retrieve: vi.fn() },
+  databases: { retrieve: vi.fn(), create: vi.fn(), update: vi.fn() },
   dataSources: { retrieve: vi.fn() },
   views: {
     list: vi.fn(),
@@ -434,5 +434,124 @@ describe("delete_view", () => {
     expect(res.ok).toBe(true);
     expect(res.data).toMatchObject({ id: "v-1", deleted: true });
     expect(calls[0]).toMatchObject({ method: "views.delete", args: { view_id: "v-1" } });
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────
+// linked database creation & view positioning
+// ────────────────────────────────────────────────────────────────────────
+
+describe("linked databases, view positioning, and data source title visibility", () => {
+  it("creates a native linked database block via create_database without database_id", async () => {
+    notionStub.views.create.mockImplementation(async (args) => {
+      calls.push({ method: "views.create", args });
+      return { object: "view", id: "v-linked", name: "Linked Tasks", type: "table" };
+    });
+    const res = await dispatch("create_view", {
+      data_source_id: "ds-canonical",
+      name: "Linked Tasks",
+      type: "table",
+      create_database: {
+        parent: { type: "page_id", page_id: "p-dashboard" },
+        position: { type: "after_block", block_id: "blk-anchor" },
+        show_data_source_title: false,
+      },
+    });
+    expect(res).toMatchObject({ ok: true, data: { id: "v-linked", name: "Linked Tasks", type: "table" } });
+    expect(notionStub.databases.retrieve).not.toHaveBeenCalled();
+    expect(calls[0].args).toMatchObject({
+      data_source_id: "ds-canonical",
+      name: "Linked Tasks",
+      type: "table",
+      create_database: {
+        parent: { type: "page_id", page_id: "p-dashboard" },
+        position: { type: "after_block", block_id: "blk-anchor" },
+        show_data_source_title: false,
+      },
+    });
+    expect(calls[0].args).not.toHaveProperty("database_id");
+  });
+
+  it("supports view tab positioning (start, end, after_view) on existing databases", async () => {
+    notionStub.views.create.mockImplementation(async (args) => {
+      calls.push({ method: "views.create", args });
+      return { object: "view", id: "v-pos", name: "Positioned", type: "list" };
+    });
+    const res = await dispatch("create_view", {
+      database_id: "db-1",
+      data_source_id: "ds-1",
+      name: "Positioned",
+      type: "list",
+      position: { type: "after_view", view_id: "v-prev" },
+    });
+    expect(res).toMatchObject({ ok: true });
+    expect(calls[0].args).toMatchObject({
+      database_id: "db-1",
+      data_source_id: "ds-1",
+      position: { type: "after_view", view_id: "v-prev" },
+    });
+  });
+
+  it("rejects conflicting create_database + database_id and invalid position targets", async () => {
+    const conflict = await dispatch("create_view", {
+      data_source_id: "ds-1",
+      database_id: "db-1",
+      name: "Bad",
+      type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" } },
+    });
+    expect(conflict).toMatchObject({ ok: false, error: { code: "invalid_linked_database_target" } });
+
+    const badPos = await dispatch("create_view", {
+      data_source_id: "ds-1",
+      name: "Bad Pos",
+      type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" } },
+      position: { type: "start" },
+    });
+    expect(badPos).toMatchObject({ ok: false, error: { code: "invalid_view_position" } });
+    expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+
+  it("passes and slims show_data_source_title on create_database and update_database", async () => {
+    notionStub.databases.create.mockResolvedValue({
+      object: "database",
+      id: "db-new",
+      url: "https://notion.so/db-new",
+      title: [{ type: "text", plain_text: "Cases", annotations: {}, href: null }],
+      description: [],
+      parent: { type: "page_id", page_id: "p-1" },
+      show_data_source_title: false,
+      data_sources: [{ id: "ds-1", name: "Cases" }],
+    } as any);
+    const created = await dispatch("create_database", {
+      parent: { type: "page_id", page_id: "p-1" },
+      title: "Cases",
+      properties: { Name: { type: "title", title: {} } },
+      show_data_source_title: false,
+    });
+    expect(created).toMatchObject({ ok: true, data: { id: "db-new", show_data_source_title: false } });
+    expect(notionStub.databases.create).toHaveBeenCalledWith(
+      expect.objectContaining({ show_data_source_title: false })
+    );
+
+    notionStub.databases.update.mockResolvedValue({
+      object: "database",
+      id: "db-new",
+      url: "https://notion.so/db-new",
+      title: [{ type: "text", plain_text: "Cases", annotations: {}, href: null }],
+      description: [],
+      parent: { type: "page_id", page_id: "p-1" },
+      show_data_source_title: true,
+      data_sources: [{ id: "ds-1", name: "Cases" }],
+    } as any);
+    const updated = await dispatch("update_database", {
+      database_id: "db-new",
+      show_data_source_title: true,
+    });
+    expect(updated).toMatchObject({ ok: true, data: { id: "db-new", show_data_source_title: true } });
+    expect(notionStub.databases.update).toHaveBeenCalledWith(
+      expect.objectContaining({ database_id: "db-new", show_data_source_title: true })
+    );
   });
 });

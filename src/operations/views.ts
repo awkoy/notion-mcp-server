@@ -59,6 +59,29 @@ const DASHBOARD_PLACEMENT = z.discriminatedUnion("type", [
   }).strict(),
 ]);
 
+const VIEW_POSITION_SCHEMA = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("start") }).strict(),
+  z.object({ type: z.literal("end") }).strict(),
+  z.object({
+    type: z.literal("after_view"),
+    view_id: notionId("view").describe("Existing view ID to insert after."),
+  }).strict(),
+]).describe("Position of the new view among existing database views (start, end, or after_view).");
+
+const CREATE_DATABASE_TARGET_SCHEMA = z.object({
+  parent: z.object({
+    type: z.literal("page_id"),
+    page_id: notionId().describe("Host page ID where the linked database block will be inserted."),
+  }),
+  position: z.object({
+    type: z.literal("after_block"),
+    block_id: notionId("block").describe("Existing block ID on the page to insert after."),
+  }).optional(),
+  show_data_source_title: z.boolean().optional().describe(
+    "Whether the linked database displays the referenced data source title."
+  ),
+}).describe("Create a native linked database block on a page referencing data_source_id.");
+
 type ClientInstance = Awaited<ReturnType<typeof getClient>>;
 type OpError = { code: string; message: string; fix: string };
 
@@ -521,7 +544,13 @@ const CreateViewParams = z.object({
     .optional()
     .describe("Single-source databases are auto-resolved; multi-source require data_source_id."),
   view_id: notionId("view").optional().describe(
-    "Target Dashboard view for a widget. Requires data_source_id; cannot combine with database_id."
+    "Target Dashboard view for a widget. Requires data_source_id; cannot combine with database_id or create_database."
+  ),
+  create_database: CREATE_DATABASE_TARGET_SCHEMA.optional().describe(
+    "Create a linked database block on a page referencing data_source_id; cannot combine with database_id or view_id."
+  ),
+  position: VIEW_POSITION_SCHEMA.optional().describe(
+    "View tab position inside an existing database (cannot combine with view_id or create_database)."
   ),
   placement: DASHBOARD_PLACEMENT.optional().describe(
     "Dashboard widget location: new_row (optional row_index) or existing_row (required row_index)."
@@ -565,7 +594,7 @@ register({
     }
   },
   handler: tryHandler(async ({
-    data_source_id, database_id, view_id, placement,
+    data_source_id, database_id, view_id, create_database, position, placement,
     name, type, where, filter, sorts, configuration, verbose,
   }) => {
     const run = async (): Promise<OperationResult<unknown>> => {
@@ -574,6 +603,20 @@ register({
         code: "missing_view_config",
         message: `A ${type} view requires \`configuration\`.`,
         fix: `Pass \`configuration\` with ${REQUIRES_CONFIG[type]}.`,
+      } };
+    }
+    if (create_database && (database_id || view_id || !data_source_id)) {
+      return { ok: false, error: {
+        code: "invalid_linked_database_target",
+        message: "create_database requires data_source_id and cannot combine with database_id or view_id.",
+        fix: "Pass { data_source_id, create_database: { parent: { type: 'page_id', page_id } }, name, type }.",
+      } };
+    }
+    if (position && (view_id || create_database)) {
+      return { ok: false, error: {
+        code: "invalid_view_position",
+        message: "Top-level view `position` only applies when adding a view to an existing database (not with view_id or create_database).",
+        fix: "Remove `position`, or use create_database.position ({ type: 'after_block', block_id }) for page placement of a linked database.",
       } };
     }
     if (view_id && (database_id || !data_source_id || type === "dashboard")) {
@@ -595,7 +638,7 @@ register({
       const error = checkDashboardCapacity(dashboard, placement);
       if (error) return { ok: false, error };
     }
-    const resolved = view_id
+    const resolved = (view_id || create_database)
       ? { data_source_id }
       : await resolveViewTarget(notion, database_id, data_source_id);
     if (resolved.error) return { ok: false, error: resolved.error };
@@ -612,8 +655,12 @@ register({
     if (!compiled.ok) return { ok: false, error: compiled.error };
     const body = {
       data_source_id: resolved.data_source_id,
-      // Dashboard widgets are scoped to view_id; ordinary views keep their database_id.
-      ...(view_id ? { view_id } : { database_id: resolved.database_id }),
+      ...(create_database
+        ? { create_database }
+        : view_id
+          ? { view_id }
+          : { database_id: resolved.database_id }),
+      ...(position ? { position } : {}),
       ...(view_id && placement ? { placement } : {}),
       name,
       type,

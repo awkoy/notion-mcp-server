@@ -342,6 +342,9 @@ export function slimDatabase(db: DatabaseResponse, verbose = false) {
     ...(db.in_trash ? { in_trash: true } : {}),
     ...(db.is_inline ? { is_inline: true } : {}),
     ...(db.is_locked ? { is_locked: true } : {}),
+    ...(typeof (db as { show_data_source_title?: boolean }).show_data_source_title === "boolean"
+      ? { show_data_source_title: (db as { show_data_source_title?: boolean }).show_data_source_title }
+      : {}),
     ...(db.database_type ? { database_type: db.database_type } : {}),
     data_sources: db.data_sources.map((s) => ({ id: s.id, name: s.name })),
     ...(db.icon ? { icon: db.icon.type } : {}),
