@@ -531,33 +531,40 @@ register({
 // update_page
 // ──────────────────────────────────────────────────────────────────────────
 
-const UpdatePageParams = z.object({
-  page_id: notionId(),
-  properties: z
-    .record(z.string(), PROPERTY_VALUE_SCHEMA)
-    .optional()
-    .describe("Optional property updates (same shorthand/typed format as set_page_properties)."),
-  icon: ICON_SCHEMA.nullable().optional().describe("Set or clear (null) page icon (emoji, custom_emoji, native icon, external, or file_upload)."),
-  cover: FILE_SCHEMA.nullable().optional().describe("Set or clear (null) page cover image (external or file_upload)."),
-  is_locked: z.boolean().optional().describe("Lock or unlock the page in Notion UI."),
-  template: z
-    .object({
-      type: z.enum(["default", "template_id"]),
-      template_id: notionId().optional(),
-      timezone: z.string().optional(),
-    })
-    .optional()
-    .describe("Apply a data source template onto this page."),
-  erase_content: z
-    .boolean()
-    .optional()
-    .describe("Danger: erase all block content inside the page before applying updates or template."),
-  notifications: NOTIFICATIONS,
-  filter_properties: FILTER_PROPERTIES,
-  verbose: VERBOSE,
-}).refine((v) => !(v.template?.type === "template_id" && !v.template.template_id), {
-  message: "template.template_id is required when template.type is 'template_id'.",
-});
+const UpdatePageParams = z.preprocess(
+  wrapTitleShorthandInProperties,
+  z.object({
+    page_id: notionId(),
+    properties: z
+      .record(z.string(), PROPERTY_VALUE_SCHEMA)
+      .optional()
+      .describe("Optional property updates (same shorthand/typed format as set_page_properties)."),
+    icon: ICON_SCHEMA.nullable().optional().describe("Set or clear (null) page icon (emoji, custom_emoji, native icon, external, or file_upload)."),
+    cover: FILE_SCHEMA.nullable().optional().describe("Set or clear (null) page cover image (external or file_upload)."),
+    is_locked: z.boolean().optional().describe("Lock or unlock the page in Notion UI."),
+    template: z
+      .object({
+        type: z.enum(["default", "template_id"]),
+        template_id: notionId().optional(),
+        timezone: z.string().optional(),
+      })
+      .optional()
+      .describe("Apply a data source template onto this page."),
+    erase_content: z
+      .boolean()
+      .optional()
+      .describe("Danger: erase all block content inside the page before applying updates or template."),
+    notifications: NOTIFICATIONS,
+    filter_properties: FILTER_PROPERTIES,
+    verbose: VERBOSE,
+  })
+  .refine((v) => !(v.template?.type === "template_id" && !v.template.template_id), {
+    message: "template.template_id is required when template.type is 'template_id'.",
+  })
+  .refine((v) => !(v.template?.type === "default" && v.template.template_id !== undefined), {
+    message: "template.template_id cannot be supplied when template.type is 'default'.",
+  })
+);
 
 register({
   name: "update_page",

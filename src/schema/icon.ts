@@ -30,7 +30,7 @@ export const CUSTOM_EMOJI_ICON_SCHEMA = z.object({
   custom_emoji: z.object({
     id: notionId().describe("Custom emoji UUID."),
     name: z.string().optional(),
-    url: z.url().optional(),
+    url: z.url({ protocol: /^https?$/ }).optional(),
   }),
 });
 
@@ -45,7 +45,7 @@ export const NOTION_ICON_OBJECT_SCHEMA = z.object({
 export const EXTERNAL_ICON_SCHEMA = z.object({
   type: z.literal("external"),
   external: z.object({
-    url: z.url().describe("Public URL of the icon image."),
+    url: z.url({ protocol: /^https?$/ }).describe("Public http/https URL of the icon image."),
   }),
 });
 
