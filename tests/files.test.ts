@@ -1652,6 +1652,51 @@ describe("upload_file (attach_to)", () => {
     }
   );
 
+  it("attaches text/html as an interactive embed block when attach_as is 'embed'", async () => {
+    const res = await dispatch("upload_file", {
+      filename: "widget.html",
+      content_type: "text/html",
+      source,
+      attach_to: { block_id: PAGE, caption: "Interactive widget", attach_as: "embed" },
+    });
+    assertOk(res);
+    expect(res.data).toMatchObject({ file_upload_id: "fu-att", block_type: "embed" });
+    const block = notionStub.blocks.children.append.mock.calls[0][0].children[0];
+    expect(block).toEqual({
+      object: "block",
+      type: "embed",
+      embed: {
+        type: "file_upload",
+        file_upload: { id: "fu-att" },
+        caption: [{ type: "text", text: { content: "Interactive widget" } }],
+      },
+    });
+  });
+
+  it("rejects attach_as:'embed' for non-HTML files before uploading anything", async () => {
+    const res = await dispatch("upload_file", {
+      filename: "report.pdf",
+      content_type: "application/pdf",
+      source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: "unsupported_embed_type" } });
+    expect(notionStub.fileUploads.create).not.toHaveBeenCalled();
+  });
+
+  it("preserves file_upload_id and embed recovery snippet when embed attachment fails", async () => {
+    notionStub.blocks.children.append.mockRejectedValueOnce(new Error("append rejected"));
+    const res = await dispatch("upload_file", {
+      filename: "dashboard.htm",
+      source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    }) as { ok: false; error: { code: string; message: string; fix: string } };
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe("attach_failed");
+    expect(res.error.message).toContain("fu-att");
+    expect(res.error.fix).toContain('type: "embed"');
+  });
+
   it("for an extension the server does not map, picks the block from the type Notion resolved", async () => {
     notionStub.fileUploads.send.mockResolvedValue({
       id: "fu-att",
