@@ -156,21 +156,52 @@ export const FORMULA_DB_PROPERTY_SCHEMA = z.object({
   description: z.string().optional().describe("Property description"),
 });
 
-// 14. Relation property
+// 14. Relation property (single-direction or reciprocal dual_property)
 export const RELATION_DB_PROPERTY_SCHEMA = z.object({
   type: z.literal("relation").describe("Relation property type"),
   relation: z
     .object({
       data_source_id: notionId()
         .describe("The ID of the data source this relation refers to"),
+      type: z
+        .enum(["single_property", "dual_property"])
+        .optional()
+        .describe("Relation directionality type."),
       synced_property_name: z
         .string()
         .optional()
         .describe("Synced property name"),
       synced_property_id: z.string().optional().describe("Synced property ID"),
-      single_property: EMPTY_OBJECT_SCHEMA.describe(
-        "Whether this is a single property relation"
+      single_property: z.record(z.string(), z.never()).optional().describe(
+        "Single-direction relation marker `{}`."
       ),
+      dual_property: z
+        .object({
+          synced_property_name: z.string().optional(),
+          synced_property_id: z.string().optional(),
+        })
+        .optional()
+        .describe("Reciprocal dual-property relation configuration."),
+    })
+    .superRefine((rel, ctx) => {
+      if (rel.single_property !== undefined && rel.dual_property !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Pass either single_property or dual_property, not both.",
+        });
+      }
+      if (rel.type === "single_property" && rel.dual_property !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "type='single_property' cannot be combined with dual_property.",
+        });
+      }
+      if (rel.type === "dual_property" && rel.single_property !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          message: "type='dual_property' cannot be combined with single_property.",
+        });
+      }
     })
     .describe("Relation property configuration"),
   description: z.string().optional().describe("Property description"),
@@ -210,13 +241,35 @@ export const ROLLUP_DB_PROPERTY_SCHEMA = z.object({
     .object({
       relation_property_name: z
         .string()
-        .describe("Name of the relation property"),
-      relation_property_id: z.string().describe("ID of the relation property"),
+        .optional()
+        .describe("Name of the relation property (provide name or relation_property_id)."),
+      relation_property_id: z
+        .string()
+        .optional()
+        .describe("ID of the relation property (provide ID or relation_property_name)."),
       rollup_property_name: z
         .string()
-        .describe("Name of the property to roll up"),
-      rollup_property_id: z.string().describe("ID of the property to roll up"),
+        .optional()
+        .describe("Name of the property to roll up (provide name or rollup_property_id)."),
+      rollup_property_id: z
+        .string()
+        .optional()
+        .describe("ID of the property to roll up (provide ID or rollup_property_name)."),
       function: ROLLUP_FUNCTION.describe("Rollup function"),
+    })
+    .superRefine((r, ctx) => {
+      if (!r.relation_property_name && !r.relation_property_id) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Provide relation_property_name or relation_property_id.",
+        });
+      }
+      if (!r.rollup_property_name && !r.rollup_property_id) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Provide rollup_property_name or rollup_property_id.",
+        });
+      }
     })
     .describe("Rollup property configuration"),
   description: z.string().optional().describe("Property description"),

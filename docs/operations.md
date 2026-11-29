@@ -97,6 +97,32 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
+// reciprocal dual_property relation + name-only rollup on update_data_source
+{
+  "operation": "update_data_source",
+  "payload": {
+    "data_source_id": "<data-source-id>",
+    "properties": {
+      "Related Cases": {
+        "type": "relation",
+        "relation": {
+          "data_source_id": "<target-data-source-id>",
+          "type": "dual_property",
+          "dual_property": { "synced_property_name": "Linked Records" }
+        }
+      },
+      "Case Count": {
+        "type": "rollup",
+        "rollup": {
+          "relation_property_name": "Related Cases",
+          "rollup_property_name": "Title",
+          "function": "count"
+        }
+      }
+    }
+  }
+}
+
 // upload a file and place it on a page in one call
 {
   "operation": "upload_file",

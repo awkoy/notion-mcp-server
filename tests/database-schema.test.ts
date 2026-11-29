@@ -3,6 +3,7 @@ import { emitJsonSchema } from "../src/schema/emit.js";
 import {
   DATABASE_PROPERTY_SCHEMA,
   RELATION_DB_PROPERTY_SCHEMA,
+  ROLLUP_DB_PROPERTY_SCHEMA,
   STATUS_DB_PROPERTY_SCHEMA,
 } from "../src/schema/database.js";
 
@@ -26,6 +27,59 @@ describe("relation database property schema", () => {
     expect(relation.properties.data_source_id).toMatchObject({ type: "string" });
     expect(relation.properties.database_id).toBeUndefined();
     expect(relation.required).toContain("data_source_id");
+  });
+
+  it("accepts dual_property reciprocal relations and rejects conflicting markers", () => {
+    const dual = {
+      type: "relation" as const,
+      relation: {
+        data_source_id: "ds-target",
+        type: "dual_property" as const,
+        dual_property: { synced_property_name: "Backlinks" },
+      },
+    };
+    expect(RELATION_DB_PROPERTY_SCHEMA.parse(dual)).toEqual(dual);
+    expect(
+      RELATION_DB_PROPERTY_SCHEMA.safeParse({
+        type: "relation",
+        relation: {
+          data_source_id: "ds-target",
+          single_property: {},
+          dual_property: {},
+        },
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe("rollup database property schema", () => {
+  it("accepts name-only or id-only property pairs without requiring all four fields", () => {
+    expect(
+      ROLLUP_DB_PROPERTY_SCHEMA.safeParse({
+        type: "rollup",
+        rollup: {
+          relation_property_name: "Filings",
+          rollup_property_name: "Exhibit Count",
+          function: "sum",
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      ROLLUP_DB_PROPERTY_SCHEMA.safeParse({
+        type: "rollup",
+        rollup: {
+          relation_property_id: "rel_1",
+          rollup_property_id: "prop_2",
+          function: "count_values",
+        },
+      }).success
+    ).toBe(true);
+    expect(
+      ROLLUP_DB_PROPERTY_SCHEMA.safeParse({
+        type: "rollup",
+        rollup: { relation_property_name: "Filings", function: "count" },
+      }).success
+    ).toBe(false);
   });
 });
 
