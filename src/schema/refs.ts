@@ -10,6 +10,7 @@ import { LANGUAGE_SCHEMA } from "./lang.js";
 import { MENTION_REQUEST_SCHEMA } from "./mention.js";
 import { DATABASE_PROPERTY_SCHEMA, ROLLUP_FUNCTION, SELECT_COLOR_SCHEMA } from "./database.js";
 import { NUMBER_FORMAT } from "./number.js";
+import { VIEW_CONFIGURATION_SCHEMA } from "./view-config.js";
 import { registerSharedRef } from "./emit.js";
 
 /**
@@ -32,4 +33,5 @@ export function registerSharedSubSchemas(): void {
   registerSharedRef("select_color", SELECT_COLOR_SCHEMA);
   registerSharedRef("rollup_function", ROLLUP_FUNCTION);
   registerSharedRef("number_format", NUMBER_FORMAT);
+  registerSharedRef("view_configuration", VIEW_CONFIGURATION_SCHEMA);
 }

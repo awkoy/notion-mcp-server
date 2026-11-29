@@ -97,6 +97,24 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
+// typed chart view configuration on create_view
+{
+  "operation": "create_view",
+  "payload": {
+    "database_id": "<database-id>",
+    "name": "Status Mix Chart",
+    "type": "chart",
+    "configuration": {
+      "type": "chart",
+      "chart_type": "donut",
+      "x_axis": { "type": "status", "property_id": "<status-prop-id>", "group_by": "option", "sort": { "type": "ascending" } },
+      "value": { "aggregator": "count" },
+      "donut_labels": "name_and_value",
+      "color_theme": "colorful"
+    }
+  }
+}
+
 // upload a file and place it on a page in one call
 {
   "operation": "upload_file",
