@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { compileScopedMarkdownContext, ScopedMarkdownError } from "../utils/scoped-markdown.js";
 import { isFullPage } from "../utils/notion-sdk-runtime.js";
 import type { PageObjectResponse } from "@notionhq/client";
 import { getClient } from "../services/notion.js";
@@ -998,6 +999,62 @@ register({
         (item) => `${item.code}: ${item.message}`
       )]
     );
+  }),
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// get_page_section (read-only, scoped Markdown without native provenance)
+// ──────────────────────────────────────────────────────────────────────────
+
+const GetPageSectionParams = z.object({
+  page_id: notionId(),
+  heading: z.string().trim().min(1).max(180)
+    .describe("Exact visible heading text. Ambiguous repeated headings are rejected."),
+  heading_level: z.number().int().min(1).max(6).optional()
+    .describe("Optional level to disambiguate same-named headings."),
+  markdown_version: z.enum(["v1", "v2"]).optional()
+    .describe("Use the same Markdown version for both source reads; default remains v1."),
+  max_chars: z.number().int().min(1).max(100_000).optional()
+    .describe("Maximum section characters; larger sections require a narrower heading."),
+});
+
+register({
+  name: "get_page_section",
+  access: "read",
+  domain: "pages",
+  description:
+    "Read just one uniquely named Markdown heading section from a complete Notion page. Two full-page reads must agree. Reduces returned context, NOT Notion API work; cannot establish native block revisions, attachment-byte identity or independent permission proof.",
+  batchable: false,
+  schema: GetPageSectionParams,
+  example: { page_id: "<page-id>", heading: "Decisions", max_chars: 20000 },
+  handler: tryHandler(async ({ page_id, heading, heading_level, markdown_version, max_chars }) => {
+    const notion = await getClient();
+    try {
+      const data = await compileScopedMarkdownContext({
+        pageId: page_id,
+        headingText: heading,
+        headingLevel: heading_level,
+        maxChars: max_chars,
+        readMarkdown: async (id) => {
+          const response = await notion.pages.retrieveMarkdown({
+            page_id: id,
+            ...(markdown_version ? { markdown_version } : {}),
+          });
+          return {
+            markdown: response.markdown ?? "",
+            truncated: response.truncated ?? false,
+            unknown_block_ids: response.unknown_block_ids ?? [],
+            ...(response.warnings?.length ? { content_warnings: response.warnings } : {}),
+          };
+        },
+      });
+      return { ok: true, data };
+    } catch (error) {
+      if (error instanceof ScopedMarkdownError) {
+        return { ok: false, error: { code: error.code, message: error.message } };
+      }
+      throw error;
+    }
   }),
 });
 

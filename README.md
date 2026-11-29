@@ -205,7 +205,7 @@ Docker, health checks and protocol versions: [docs/http-transport.md](./docs/htt
 
 ## Tools and operations
 
-Three tools, whichever of the 49 operations you end up calling: `notion_read` runs reads, `notion_write` runs writes, and `notion_describe` returns an operation's JSON Schema with a working example. Every id field also accepts a Notion URL, so paste what **Share → Copy link** gives you. Call examples, batch options and MCP resources: [docs/operations.md](./docs/operations.md).
+Three tools, whichever of the 50 operations you end up calling: `notion_read` runs reads, `notion_write` runs writes, and `notion_describe` returns an operation's JSON Schema with a working example. Every id field also accepts a Notion URL, so paste what **Share → Copy link** gives you. Call examples, batch options and MCP resources: [docs/operations.md](./docs/operations.md).
 
 ### Per-tool permissions
 
@@ -215,11 +215,11 @@ The read/write split lets you approve reads once and keep writes behind a prompt
 { "permissions": { "allow": ["mcp__notion__notion_read", "mcp__notion__notion_describe"] } }
 ```
 
-### Operations menu (49 ops, plus two aliases)
+### Operations menu (50 ops, plus two aliases)
 
 | Area | Operations |
 | --- | --- |
-| **Pages** | `create_page`, `get_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page` (alias: `trash_page`), `restore_page`, `search_pages`, `move_page`, `get_page_markdown`, `update_page_markdown` |
+| **Pages** | `create_page`, `get_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page` (alias: `trash_page`), `restore_page`, `search_pages`, `move_page`, `get_page_markdown`, `get_page_section`, `update_page_markdown` |
 | **Blocks** | `append_blocks`, `get_block`, `get_block_children`, `query_meeting_notes`, `update_block`, `delete_block`, `batch_mixed_blocks` |
 | **Databases** | `create_database`, `query_database`, `update_database`, `delete_database` |
 | **Data sources** | `list_data_sources`, `get_data_source`, `update_data_source`, `delete_data_source`, `list_data_source_templates` |
@@ -228,7 +228,7 @@ The read/write split lets you approve reads once and keep writes behind a prompt
 | **Users** | `list_users`, `get_user`, `get_bot_user` (alias: `get_self`) |
 | **Files** | `upload_file`, `upload_to_property`, `list_file_uploads`, `get_file_upload`, `get_file_url`, `get_image` |
 
-Widgets on a Dashboard view (`create_view` with `view_id`, and `ensure_dashboard_widget` for repeated automation): [docs/dashboard-widgets.md](./docs/dashboard-widgets.md). Markdown v2 and exact-match page edits through `content_updates`: [docs/markdown-v2-targeted-edits.md](./docs/markdown-v2-targeted-edits.md).
+Scoped read-only retrieval of one unique heading from a complete Notion page: [docs/scoped-markdown-read.md](./docs/scoped-markdown-read.md). Widgets on a Dashboard view (`create_view` with `view_id`, and `ensure_dashboard_widget` for repeated automation): [docs/dashboard-widgets.md](./docs/dashboard-widgets.md). Markdown v2 and exact-match page edits through `content_updates`: [docs/markdown-v2-targeted-edits.md](./docs/markdown-v2-targeted-edits.md).
 
 ## FAQ
 

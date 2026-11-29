@@ -6,9 +6,9 @@ beforeAll(async () => {
 });
 
 describe("operations registry", () => {
-  it("registers every name in the OperationName union (51 total, including Dashboard widget reconciliation)", () => {
+  it("registers every name in the OperationName union (52 total, including the scoped page reader)", () => {
     const names = operationNames();
-    expect(names.length).toBe(51);
+    expect(names.length).toBe(52);
     expect(names).toContain("ensure_dashboard_widget");
     expect(names).toContain("trash_page");
     expect(names).toContain("get_self");
@@ -44,6 +44,7 @@ describe("operations registry", () => {
 
   it("includes the page markdown ops", () => {
     expect(getOperation("get_page_markdown")).toBeDefined();
+    expect(getOperation("get_page_section")).toMatchObject({ access: "read", batchable: false });
     expect(getOperation("update_page_markdown")).toBeDefined();
   });
 
