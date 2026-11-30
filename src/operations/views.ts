@@ -385,12 +385,16 @@ register({
     const first = (await notion.views.queries.create(
       asSdk<CreateViewQueryBody>({ view_id, page_size: pageSize })
     )) as unknown as ViewQueryPage;
-    const queryId = first.id;
-    const totalCount = first.total_count;
+    const queryId = first?.id;
+    const validQueryId = typeof queryId === "string" && queryId.trim().length > 0;
+    const totalCount = first?.total_count;
 
     // Notion creates a server-side view-query job even for the first page.
     // Release it for every exit path, including a failed follow-up page.
     const cleanupQuery = async () => {
+      // A malformed create response cannot identify the job to delete.
+      // Never send an undefined, empty, or whitespace-only query_id.
+      if (!validQueryId) return;
       try {
         await notion.views.queries.delete(
           asSdk<DeleteViewQueryBody>({ view_id, query_id: queryId })
@@ -400,9 +404,27 @@ register({
       }
     };
 
+    // Do not silently manufacture a complete empty result if the upstream
+    // query API omits essential row/completion metadata. A partial/malformed
+    // response is an error, not proof that all rows were retrieved.
+    const validatePage = (page: ViewQueryPage, isFirst = false): OperationResult<unknown> | null => {
+      if ((isFirst && !validQueryId) ||
+          !Array.isArray(page?.results) || typeof page.has_more !== "boolean" ||
+          page.results.some((row) => !row || typeof row.id !== "string" || !row.id)) {
+        return { ok: false, error: {
+          code: "view_query_response_incomplete",
+          message: "Notion returned a view-query page without valid results or has_more metadata.",
+          fix: "Treat this query as indeterminate; verify the original view before relying on its rows.",
+        } };
+      }
+      return null;
+    };
+
     try {
+      const malformedFirst = validatePage(first, true);
+      if (malformedFirst) return malformedFirst;
       if (!paginate) {
-        const rows = await hydrateIds(first.results ?? []);
+        const rows = await hydrateIds(first.results);
         // This is a one-shot read: the query job is deleted in finally.
         // Never expose a continuation cursor that has already been invalidated.
         const incomplete = first.request_status?.type === "incomplete";
@@ -442,7 +464,17 @@ register({
         }
         refs.push({ id: r.id });
       }
+      const seenCursors = new Set<string>();
       while (refs.length < limit && page.has_more && page.next_cursor) {
+        // An empty or repeated page need not advance the row count. Bound
+        // the number of provider calls independently of returned rows.
+        if (seenCursors.has(page.next_cursor) || pagesWalked >= MAX_ITEM_LIMIT) {
+          incomplete = true;
+          incompleteReasons.add(seenCursors.has(page.next_cursor)
+            ? "repeated_cursor" : "page_walk_limit");
+          break;
+        }
+        seenCursors.add(page.next_cursor);
         page = (await notion.views.queries.results(
           asSdk<GetViewQueryResultsBody>({
             view_id,
@@ -452,6 +484,8 @@ register({
           })
         )) as unknown as ViewQueryPage;
         pagesWalked += 1;
+        const malformedPage = validatePage(page);
+        if (malformedPage) return malformedPage;
         if (page.request_status?.type === "incomplete") {
           incomplete = true;
           if (page.request_status.incomplete_reason)
