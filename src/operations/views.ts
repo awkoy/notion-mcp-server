@@ -465,21 +465,29 @@ register({
         refs.push({ id: r.id });
       }
       const seenCursors = new Set<string>();
-      while (refs.length < limit && page.has_more && page.next_cursor) {
+      while (refs.length < limit && page.has_more) {
+        const cursor = page.next_cursor;
+        if (typeof cursor !== "string" || cursor.trim().length === 0) {
+          // Notion reports additional rows but supplies no usable way to
+          // retrieve them. Never characterize this as caller-only truncation.
+          incomplete = true;
+          incompleteReasons.add("missing_cursor");
+          break;
+        }
         // An empty or repeated page need not advance the row count. Bound
         // the number of provider calls independently of returned rows.
-        if (seenCursors.has(page.next_cursor) || pagesWalked >= MAX_ITEM_LIMIT) {
+        if (seenCursors.has(cursor) || pagesWalked >= MAX_ITEM_LIMIT) {
           incomplete = true;
-          incompleteReasons.add(seenCursors.has(page.next_cursor)
+          incompleteReasons.add(seenCursors.has(cursor)
             ? "repeated_cursor" : "page_walk_limit");
           break;
         }
-        seenCursors.add(page.next_cursor);
+        seenCursors.add(cursor);
         page = (await notion.views.queries.results(
           asSdk<GetViewQueryResultsBody>({
             view_id,
             query_id: queryId,
-            start_cursor: page.next_cursor,
+            start_cursor: cursor,
             page_size: Math.min(pageSize, limit - refs.length),
           })
         )) as unknown as ViewQueryPage;

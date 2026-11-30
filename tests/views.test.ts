@@ -172,6 +172,32 @@ describe("query_view", () => {
     });
   });
 
+  it.each(["initial", "later"])(
+    "flags missing continuation cursor on %s page without falsely claiming completeness",
+    async (stage) => {
+      notionStub.views.queries.create.mockResolvedValue({
+        id: "q-no-cursor", results: [{ id: "p-1" }], has_more: true,
+        next_cursor: stage === "later" ? "c1" : null,
+      });
+      if (stage === "later") {
+        notionStub.views.queries.results.mockResolvedValue({
+          id: "q-no-cursor", results: [{ id: "p-2" }], has_more: true,
+          next_cursor: "   ",
+        });
+      }
+      const response = await dispatch("query_view", {
+        view_id: "v-1", hydrate: false, paginate: true,
+      });
+      expect(response).toMatchObject({ ok: true, data: {
+        truncated: true, incomplete: true,
+        incomplete_reasons: ["missing_cursor"],
+        continuation_available: false,
+      } });
+      expect(notionStub.views.queries.results).toHaveBeenCalledTimes(stage === "later" ? 1 : 0);
+      expect(notionStub.views.queries.delete).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it("stops a repeated cursor even if empty pages never advance the row count", async () => {
     notionStub.views.queries.create.mockResolvedValue({
       id: "q-repeat", results: [], has_more: true, next_cursor: "c1",
