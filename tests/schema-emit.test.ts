@@ -169,3 +169,42 @@ describe("tabs and modern layout block schemas", () => {
     ).toBe(true);
   });
 });
+
+describe("nested block request safety", () => {
+  it("rejects non-block children in new native containers", () => {
+    const bad = [
+      { type: "paragraph", paragraph: { rich_text: [], children: [null] } },
+      { type: "callout", callout: { rich_text: [], children: ["not a block"] } },
+      { type: "tab", tab: { children: [
+        { type: "paragraph", paragraph: { rich_text: [], children: [17] } },
+      ] } },
+      { type: "column_list", column_list: { children: [
+        { type: "column", column: { children: [{ unrelated: {} }] } },
+        { type: "column", column: { children: [] } },
+      ] } },
+      { type: "synced_block", synced_block: {
+        synced_from: null, children: [{ type: "paragraph" }],
+      } },
+    ];
+    for (const block of bad) {
+      expect(TEXT_BLOCK_REQUEST_SCHEMA.safeParse(block).success).toBe(false);
+    }
+  });
+
+  it("bounds nested child arrays to the Notion 100-block request limit", () => {
+    const children = Array.from({ length: 101 }, () =>
+      ({ type: "divider", divider: {} }));
+    expect(TEXT_BLOCK_REQUEST_SCHEMA.safeParse({
+      type: "paragraph", paragraph: { rich_text: [], children },
+    }).success).toBe(false);
+  });
+
+  it("rejects ambiguous embed input instead of silently dropping the upload", () => {
+    expect(EMBED_BLOCK_REQUEST_SCHEMA.safeParse({
+      type: "embed", embed: {
+        url: "https://example.com",
+        type: "file_upload", file_upload: { id: "fu-123" },
+      },
+    }).success).toBe(false);
+  });
+});

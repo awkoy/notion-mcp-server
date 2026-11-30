@@ -14,6 +14,10 @@ export const BASE_BLOCK_REQUEST_SCHEMA = z.object({
   type: z.string().describe("Type of block"),
 });
 
+// Preserve forward-compatible block types, but never accept arbitrary JSON
+// values as nested children. The canonical structural schema is below.
+const NESTED_BLOCK_REQUEST_SCHEMA = z.lazy(() => BLOCK_INPUT_SCHEMA);
+
 export const TEXT_BLOCK_BASE_REQUEST_SCHEMA = z.object({
   rich_text: z
     .array(RICH_TEXT_ITEM_REQUEST_SCHEMA)
@@ -25,7 +29,7 @@ export const PARAGRAPH_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("paragraph").describe("Paragraph block type"),
   paragraph: TEXT_BLOCK_BASE_REQUEST_SCHEMA.extend({
     icon: ICON_SCHEMA.optional().describe("Optional tab label icon (used for paragraph items inside a tab block)."),
-    children: z.array(z.unknown()).optional(),
+    children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).optional(),
   }).describe("Paragraph block content"),
 });
 
@@ -73,7 +77,7 @@ export const TAB_ITEM_BLOCK_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("paragraph").describe("Each tab panel is a paragraph block (with optional icon and nested children)."),
   paragraph: TEXT_BLOCK_BASE_REQUEST_SCHEMA.extend({
     icon: ICON_SCHEMA.optional().describe("Icon rendered on the tab label."),
-    children: z.array(z.unknown()).optional().describe("Nested blocks inside this tab panel."),
+    children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).optional().describe("Nested blocks inside this tab panel."),
   }),
 });
 
@@ -102,7 +106,7 @@ export const CALLOUT_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
       (ic) => (ic as { type?: string }).type !== "file_upload",
       { message: "Callout blocks do not support file_upload icons; use emoji, custom_emoji, icon, or external." }
     ).optional().describe("Icon for the callout"),
-    children: z.array(z.unknown()).optional(),
+    children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).optional(),
   }).describe("Callout block content"),
 });
 
@@ -163,12 +167,12 @@ export const EMBED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
     z.object({
       url: z.url({ protocol: /^https?$/ }).describe("External http/https embed URL."),
       caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
-    }),
+    }).strict(),
     z.object({
       type: z.literal("file_upload").optional(),
       file_upload: z.object({ id: notionId().describe("Uploaded file_upload ID.") }),
       caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
-    }),
+    }).strict(),
   ]),
 });
 
@@ -183,7 +187,7 @@ export const COLUMN_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("column").describe("Column block inside a column_list container"),
   column: z.object({
     width_ratio: z.number().gt(0).lt(1).optional().describe("Column width ratio (0 < width_ratio < 1)."),
-    children: z.array(z.unknown()).max(100).describe("Blocks placed inside this column."),
+    children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).describe("Blocks placed inside this column."),
   }),
 });
 
@@ -217,7 +221,7 @@ export const SYNCED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
           block_id: notionId("block"),
         })
         .nullable(),
-      children: z.array(z.unknown()).max(100).optional(),
+      children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).optional(),
     })
     .superRefine((sb, ctx) => {
       if (sb.synced_from !== null && sb.children !== undefined) {
