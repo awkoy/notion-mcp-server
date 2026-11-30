@@ -203,18 +203,26 @@ async function resolveViewFilterProperties(
 // spuriously conflict or miss configuration/sort drift.
 function buildPropertyAliasMap(
   properties: Record<string, { id?: string }> = {}
-): Map<string, string> {
+): { aliases: Map<string, string>; ambiguous: string[] } {
   const decodeId = (value: string): string => {
     try { return decodeURIComponent(value); } catch { return value; }
   };
   const aliases = new Map<string, string>();
+  const owners = new Map<string, string>();
+  const ambiguous = new Set<string>();
   for (const [name, config] of Object.entries(properties)) {
-    const id = decodeId(config.id ?? name);
-    aliases.set(name, id);
-    if (config.id) aliases.set(config.id, id);
-    aliases.set(id, id);
+    const rawId = typeof config.id === "string" && config.id.length > 0 ? config.id : name;
+    const id = decodeId(rawId);
+    for (const alias of new Set([name, rawId, id])) {
+      if (owners.has(alias) && owners.get(alias) !== name) {
+        ambiguous.add(alias);
+      } else {
+        owners.set(alias, name);
+        aliases.set(alias, id);
+      }
+    }
   }
-  return aliases;
+  return { aliases, ambiguous: [...ambiguous].sort() };
 }
 
 const VIEW_CONFIG_PROPERTY_KEYS = new Set([
@@ -272,30 +280,27 @@ function normalizePropertySelectors(
 
 function canonicalViewFilter(
   filter: unknown,
-  properties: Record<string, { id?: string }> = {}
+  aliases: Map<string, string>
 ): string {
-  const aliases = buildPropertyAliasMap(properties);
   return stableStringify(normalizePropertySelectors(filter ?? null, aliases, new Set(["property"])));
 }
 
 function canonicalViewSorts(
   sorts: unknown,
-  properties: Record<string, { id?: string }> = {}
+  aliases: Map<string, string>
 ): string {
   if (sorts == null || (Array.isArray(sorts) && sorts.length === 0)) return stableStringify(null);
   // An unexpected non-array response is unverified, not an empty sort list.
   // Preserve its shape so an explicit caller sort cannot falsely match it.
   if (!Array.isArray(sorts)) return stableStringify(sorts);
-  const aliases = buildPropertyAliasMap(properties);
   return stableStringify(normalizePropertySelectors(sorts, aliases, new Set(["property"])));
 }
 
 function canonicalViewConfiguration(
   configuration: unknown,
-  properties: Record<string, { id?: string }> = {},
+  aliases: Map<string, string>,
   stripReferenceLineIds = true
 ): string {
-  const aliases = buildPropertyAliasMap(properties);
   return stableStringify(
     normalizePropertySelectors(configuration ?? null, aliases, VIEW_CONFIG_PROPERTY_KEYS, {
       stripResponseOnly: true,
@@ -786,12 +791,13 @@ register({
     const pendingId = pendingDashboardWidgetIds.get(pendingKey);
     const pendingError: OpError | undefined = pendingId ? {
       code: "dashboard_widget_verification_pending",
-      message: `Widget "${name}" was created as ${pendingId}, but membership is not yet verifiable.`,
+      message: `Widget "${name}" was created as ${pendingId}, but its identity, membership or saved settings are not yet verifiable.`,
       fix: "Inspect the Dashboard and created widget before attempting another creation.",
     } : undefined;
     // If the last create has not appeared in Dashboard membership yet, do not
     // issue a schema request or another create; preserve the uncertainty HOLD.
-    if (pendingError && sameName.length === 0) return { ok: false, error: pendingError };
+    if (pendingError && (sameName.length === 0 || sameName[0].id !== pendingId))
+      return { ok: false, error: pendingError };
 
     const needsPropertyMapping = sameName.length === 1 &&
       (filter != null || sameName[0].filter != null || sorts !== undefined || configuration !== undefined);
@@ -802,14 +808,17 @@ register({
     const properties = propertyResult.properties;
     const compiled = compileViewFilter(where, filter, properties);
     if (!compiled.ok) return { ok: false, error: compiled.error };
-    const expectedFilter = canonicalViewFilter(compiled.filter, properties);
-    const expectedSorts = sorts !== undefined ? canonicalViewSorts(sorts, properties) : undefined;
-    const expectedConfig = configuration !== undefined ? canonicalViewConfiguration(configuration, properties) : undefined;
-    const driftFields = (item: (typeof fullViews)[number]): string[] => {
+    const mapping = buildPropertyAliasMap(properties);
+    if (mapping.ambiguous.length > 0) return { ok: false, error: {
+      code: "dashboard_widget_property_alias_ambiguous",
+      message: `Ambiguous data source property aliases: ${mapping.ambiguous.join(", ")}.`,
+      fix: "Inspect the source property names and IDs before reconciling the widget.",
+    } };
+    const driftFields = (item: (typeof fullViews)[number], aliases = mapping.aliases): string[] => {
       const drifted: string[] = [];
-      if (canonicalViewFilter(item.filter, properties) !== expectedFilter) drifted.push("filter");
-      if (expectedSorts !== undefined && canonicalViewSorts(item.sorts, properties) !== expectedSorts) drifted.push("sorts");
-      if (expectedConfig !== undefined && canonicalViewConfiguration(item.configuration, properties) !== expectedConfig) drifted.push("configuration");
+      if (canonicalViewFilter(item.filter, aliases) !== canonicalViewFilter(compiled.filter, aliases)) drifted.push("filter");
+      if (sorts !== undefined && canonicalViewSorts(item.sorts, aliases) !== canonicalViewSorts(sorts, aliases)) drifted.push("sorts");
+      if (configuration !== undefined && canonicalViewConfiguration(item.configuration, aliases) !== canonicalViewConfiguration(configuration, aliases)) drifted.push("configuration");
       return drifted;
     };
     const matches = sameName.filter((item) =>
@@ -849,8 +858,22 @@ register({
       const child = await notion.views.retrieve({ view_id: created.id });
       const parent = await notion.views.retrieve({ view_id });
       const p = parent as { configuration?: { rows?: Array<{ widgets?: Array<{view_id?: string}> }> } };
-      verified = (child as {dashboard_view_id?: string}).dashboard_view_id === view_id &&
-        Boolean(p.configuration?.rows?.some((r) => r.widgets?.some((w) => w.view_id === created.id)));
+      const saved = child as (typeof fullViews)[number];
+      // A membership receipt alone does not establish the requested settings.
+      // Resolve aliases after creation if the preflight did not need a schema.
+      let readbackMapping = mapping;
+      let schemaVerified = true;
+      if (Object.keys(properties).length === 0 &&
+          (compiled.filter != null || saved.filter != null || sorts !== undefined || configuration !== undefined)) {
+        const readbackProperties = await resolveViewFilterProperties(notion, data_source_id);
+        schemaVerified = readbackProperties.ok;
+        if (readbackProperties.ok) readbackMapping = buildPropertyAliasMap(readbackProperties.properties);
+      }
+      verified = schemaVerified && readbackMapping.ambiguous.length === 0 &&
+        saved.id === created.id && saved.name === name && saved.type === type &&
+        saved.data_source_id === data_source_id && saved.dashboard_view_id === view_id &&
+        Boolean(p.configuration?.rows?.some((r) => r.widgets?.some((w) => w.view_id === created.id))) &&
+        driftFields(saved, readbackMapping.aliases).length === 0;
     } catch { /* The created id remains authoritative; do not retry blindly. */ }
     if (verified) pendingDashboardWidgetIds.delete(pendingKey);
     else pendingDashboardWidgetIds.set(pendingKey, created.id);

@@ -557,13 +557,81 @@ describe("ensure_dashboard_widget", () => {
     expect(stub.views.create).toHaveBeenCalledTimes(1);
   });
 
+  it("does not verify a created widget with drifted saved configuration", async () => {
+    const dashId = "dash-post-create-drift";
+    const created = {
+      id: "drift-widget", name: "Open Items", type: "table",
+      data_source_id: "source-1", dashboard_view_id: dashId, filter: null,
+      sorts: [{ property: "Status", direction: "descending" }],
+    };
+    stub.dataSources.retrieve.mockResolvedValue({
+      id: "source-1", properties: { Status: { id: "status-id", type: "status" } },
+    });
+    let visible = false;
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === dashId
+        ? { ...dashboard([]), id: dashId, configuration: { rows: visible ? [{ widgets: [{ view_id: created.id }] }] : [] } }
+        : created
+    );
+    stub.views.create.mockImplementation(async () => { visible = true; return created; });
+    const input = { ...request, view_id: dashId, sorts: [{ property: "Status", direction: "ascending" }] };
+    const first = await dispatch("ensure_dashboard_widget", input);
+    expect(first).toMatchObject({
+      ok: true, data: { action: "created", widget: { id: created.id }, verified: false, verification_required: true },
+    });
+    const second = await dispatch("ensure_dashboard_widget", input);
+    expect(second).toMatchObject({ ok: false, error: { code: "dashboard_widget_conflict" } });
+    expect(stub.views.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not clear a pending creation for a different matching widget ID", async () => {
+    const dashId = "dash-pending-other";
+    const input = { ...request, view_id: dashId };
+    stub.views.retrieve.mockResolvedValue({ ...dashboard([]), id: dashId });
+    stub.views.create.mockResolvedValue({ id: "original-widget", name: "Open Items", type: "table" });
+    expect(await dispatch("ensure_dashboard_widget", input)).toMatchObject({
+      ok: true, data: { action: "created", verified: false },
+    });
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === dashId
+        ? { ...dashboard([]), id: dashId, configuration: { rows: [{ widgets: [{ view_id: "other-widget" }] }] } }
+        : { id: "other-widget", name: "Open Items", type: "table", data_source_id: "source-1", filter: null, dashboard_view_id: dashId }
+    );
+    expect(await dispatch("ensure_dashboard_widget", input)).toMatchObject({
+      ok: false, error: { code: "dashboard_widget_verification_pending" },
+    });
+    expect(stub.views.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects ambiguous name/ID aliases regardless of schema enumeration order", async () => {
+    const dashId = "dash-alias-collision";
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === dashId
+        ? { ...dashboard([]), id: dashId, configuration: { rows: [{ widgets: [{ view_id: "alias-widget" }] }] } }
+        : { id: "alias-widget", name: "Open Items", type: "table", data_source_id: "source-1",
+            filter: { property: "second-id", status: { equals: "Open" } } }
+    );
+    for (const properties of [
+      { collision: { id: "first-id", type: "status" }, Other: { id: "collision", type: "status" }, Second: { id: "second-id", type: "status" } },
+      { Other: { id: "collision", type: "status" }, collision: { id: "first-id", type: "status" }, Second: { id: "second-id", type: "status" } },
+    ]) {
+      stub.dataSources.retrieve.mockResolvedValue({ id: "source-1", properties });
+      const result = await dispatch("ensure_dashboard_widget", {
+        ...request, view_id: dashId, filter: { property: "collision", status: { equals: "Open" } },
+      });
+      expect(result).toMatchObject({ ok: false, error: { code: "dashboard_widget_property_alias_ambiguous" } });
+    }
+    expect(stub.views.create).not.toHaveBeenCalled();
+  });
+
   it("preserves the created ID when immediate readback is unavailable", async () => {
-    stub.views.retrieve.mockResolvedValueOnce(dashboard([]))
+    const dashId = "dash-readback-unavailable";
+    stub.views.retrieve.mockResolvedValueOnce({ ...dashboard([]), id: dashId })
       .mockRejectedValue(new Error("temporarily unavailable"));
     stub.views.create.mockResolvedValue({
       id: "new-widget", name: "Open Items", type: "table",
     });
-    const result = await dispatch("ensure_dashboard_widget", request);
+    const result = await dispatch("ensure_dashboard_widget", { ...request, view_id: dashId });
     expect(result).toMatchObject({
       ok: true,
       data: {
