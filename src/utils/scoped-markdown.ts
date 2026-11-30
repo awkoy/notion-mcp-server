@@ -38,8 +38,17 @@ function headingTextOf(nodes: readonly PhrasingContent[]): string {
 type HeadingPosition = { text: string; level: number; offset: number };
 function pageHeadings(markdown: string): HeadingPosition[] {
   const document = parser.parse(markdown) as Root;
-  // Only top-level headings count. Headings in blockquotes, HTML comments,
-  // code fences and nested Notion containers cannot spoof a section boundary.
+  // GFM does not track Notion-specific unindented XML-like containers across
+  // blank lines, nor does it treat styled <h2> blocks as Markdown headings.
+  // Refuse ambiguous native structures rather than silently mis-scope them.
+  // Root HTML nodes exclude literal tags inside fenced code or blockquotes.
+  const nativeBoundary = /^\s*<\/?(?:h[1-6]|toggle|callout|quote|columns?|tabs?|synced[-_]block(?:[-_]reference)?|meeting-notes(?:-section-[\w-]+)?|details|table|ul|ol|li|todo|unknown)(?=[\s/>])/im;
+  if (document.children.some((node) => node.type === "html" &&
+      !node.value.trimStart().startsWith("<!--") && nativeBoundary.test(node.value))) {
+    throw new ScopedMarkdownError("unsupported_heading_structure",
+      "Cannot establish heading boundaries in native Notion containers or styled headings; use an unscoped Markdown or block read.");
+  }
+  // Ordinary top-level Markdown headings count; code and quoted headings do not.
   return document.children.filter((node): node is Heading => node.type === "heading")
     .map((node) => ({
       text: headingTextOf(node.children),

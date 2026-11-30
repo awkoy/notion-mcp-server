@@ -1040,11 +1040,20 @@ register({
             page_id: id,
             ...(markdown_version ? { markdown_version } : {}),
           });
+          // Missing metadata cannot establish completeness. Do not manufacture
+          // a verified snapshot from an indeterminate upstream response.
+          if (!response || typeof response.markdown !== "string" ||
+              typeof response.truncated !== "boolean" ||
+              !Array.isArray(response.unknown_block_ids) ||
+              (response.warnings !== undefined && !Array.isArray(response.warnings))) {
+            throw new ScopedMarkdownError("incomplete_page",
+              "Notion did not return explicit Markdown completeness metadata.");
+          }
           return {
-            markdown: response.markdown ?? "",
-            truncated: response.truncated ?? false,
-            unknown_block_ids: response.unknown_block_ids ?? [],
-            ...(response.warnings?.length ? { content_warnings: response.warnings } : {}),
+            markdown: response.markdown,
+            truncated: response.truncated,
+            unknown_block_ids: response.unknown_block_ids,
+            ...(response.warnings !== undefined ? { content_warnings: response.warnings } : {}),
           };
         },
       });

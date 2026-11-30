@@ -22,12 +22,18 @@ Only top-level Markdown headings are eligible, excluding code fences,
 blockquotes and comments. A same-level or higher-level heading ends the section;
 deeper headings remain inside it. Duplicate matching headings fail rather
 than guessing. `heading_level` can disambiguate different heading depths.
+Native Notion containers and styled HTML-like headings do not share GFM's
+heading boundary rules. This operation conservatively rejects pages containing
+these structures (including unknown-block placeholders) rather than returning
+an incorrectly scoped section. Use `get_page_markdown` or the block API for
+those pages.
 
 ## Completeness, provenance and limits
 
 The operation reads the **entire page Markdown twice** using the selected
 `markdown_version` (v1 by default, v2 opt-in). It refuses truncated pages,
-unknown/inaccessible blocks, Notion content warnings and differing snapshots.
+unknown/inaccessible blocks, Notion content warnings, missing explicit
+completeness metadata and differing snapshots.
 It also refuses full sources above one million characters and selections
 above `max_chars` (up to 100,000 characters).
 

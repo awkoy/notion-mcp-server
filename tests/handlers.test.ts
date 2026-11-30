@@ -597,7 +597,9 @@ describe("get_page_section", () => {
   });
 
   it("passes the same requested Markdown version to both source reads", async () => {
-    notionStub.pages.retrieveMarkdown.mockResolvedValue({ markdown: "# Decision\nText" });
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "# Decision\nText", truncated: false, unknown_block_ids: [],
+    });
     const res = await dispatch("get_page_section", {
       page_id: "p-1", heading: "Decision", markdown_version: "v2",
     });
@@ -610,8 +612,8 @@ describe("get_page_section", () => {
 
   it("refuses changed or incomplete pages without partial content", async () => {
     notionStub.pages.retrieveMarkdown.mockResolvedValueOnce({
-      markdown: "# Decision\nOne",
-    }).mockResolvedValueOnce({ markdown: "# Decision\nTwo" });
+      markdown: "# Decision\nOne", truncated: false, unknown_block_ids: [],
+    }).mockResolvedValueOnce({ markdown: "# Decision\nTwo", truncated: false, unknown_block_ids: [] });
     const changed = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
     expect(changed).toMatchObject({ ok: false, error: { code: "source_changed_during_read" } });
     notionStub.pages.retrieveMarkdown.mockReset().mockResolvedValue({
@@ -622,9 +624,30 @@ describe("get_page_section", () => {
     expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { markdown: "# Decision\nText", unknown_block_ids: [] },
+    { markdown: "# Decision\nText", truncated: false },
+    { truncated: false, unknown_block_ids: [] },
+    { markdown: "# Decision\nText", truncated: false, unknown_block_ids: [], warnings: {} },
+  ])("rejects indeterminate completeness metadata: %j", async (source) => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValue(source);
+    const res = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
+    expect(res).toMatchObject({ ok: false, error: { code: "incomplete_page" } });
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects missing completeness metadata on the second read", async () => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValueOnce({
+      markdown: "# Decision\nText", truncated: false, unknown_block_ids: [],
+    }).mockResolvedValueOnce({ markdown: "# Decision\nText" });
+    const res = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
+    expect(res).toMatchObject({ ok: false, error: { code: "incomplete_page" } });
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(2);
+  });
+
   it("refuses ambiguous headings and batch fanout", async () => {
     notionStub.pages.retrieveMarkdown.mockResolvedValue({
-      markdown: "# Decision\nA\n## Decision\nB",
+      markdown: "# Decision\nA\n## Decision\nB", truncated: false, unknown_block_ids: [],
     });
     const ambiguous = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
     expect(ambiguous).toMatchObject({ ok: false, error: { code: "ambiguous_heading" } });

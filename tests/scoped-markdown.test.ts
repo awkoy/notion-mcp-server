@@ -72,6 +72,23 @@ describe("get_page_section scoped Markdown source", () => {
     )));
     expect(packet.content).toBe("## Decision\nActual");
   });
+  it.each([
+    "# Main\n\n<callout icon=\"💡\">\nText\n\n## Decision\nNested\n\n</callout>\n\n## Decision\nActual",
+    "## Decision\nBody\n\n<h2 color=\"blue\">\nNext\n</h2>\n\nUnrelated",
+    "## Decision\nBody\n\n<toggle heading=\"h2\">\nNext\n\nChildren\n</toggle>",
+    "## Decision\nBody\n\n<unknown url=\"x\" alt=\"bookmark\" />",
+  ])("refuses native structures that GFM cannot reliably scope", async (text) => {
+    await expect(compileScopedMarkdownContext(args(read(text))))
+      .rejects.toMatchObject({ code: "unsupported_heading_structure" });
+  });
+
+  it("does not treat native tags in fenced code as source boundaries", async () => {
+    const packet = await compileScopedMarkdownContext(args(read(
+      "## Decision\n```html\n<callout>\n</callout>\n```\n## End"
+    )));
+    expect(packet.content).toBe("## Decision\n```html\n<callout>\n</callout>\n```");
+  });
+
   it("rejects invalid selectors", async () => {
     const get = read("## Decision\nText");
     await expect(compileScopedMarkdownContext({ ...args(get), headingText: "" }))
