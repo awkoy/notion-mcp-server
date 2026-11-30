@@ -526,6 +526,43 @@ describe("typed view and advanced chart configuration", () => {
     expect(notionStub.views.create).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, "", " ", 42])(
+    "fails closed on a successfully retrieved view with unusable type %s",
+    async (type) => {
+      notionStub.views.retrieve.mockResolvedValue({
+        object: "view", id: "v-malformed", name: "Unknown",
+        ...(type === undefined ? {} : { type }),
+      });
+      const result = await dispatch("update_view", {
+        view_id: "v-malformed",
+        configuration: {
+          type: "chart", chart_type: "donut",
+          value: { aggregator: "count" },
+        },
+      });
+      expect(result).toMatchObject({
+        ok: false, error: { code: "view_type_unverified" },
+      });
+      expect(notionStub.views.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rejects simultaneous configuration replacement and clearing before mutation", async () => {
+    const result = await dispatch("update_view", {
+      view_id: "v-chart",
+      configuration: {
+        type: "chart", chart_type: "donut",
+        value: { aggregator: "count" },
+      },
+      clear: ["configuration"],
+    });
+    expect(result).toMatchObject({
+      ok: false, error: { code: "configuration_clear_conflict" },
+    });
+    expect(notionStub.views.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+
   it("rejects a valid chart configuration for an existing table view before mutation", async () => {
     notionStub.views.retrieve.mockResolvedValue({
       object: "view", id: "v-table", name: "Rows", type: "table",

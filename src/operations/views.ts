@@ -808,6 +808,13 @@ register({
     const compiled = compileViewFilter(where, filter);
     if (!compiled.ok) return { ok: false, error: compiled.error };
     const toClear = new Set(clear ?? []);
+    if (configuration !== undefined && toClear.has("configuration")) {
+      return { ok: false, error: {
+        code: "configuration_clear_conflict",
+        message: "Cannot replace and clear view configuration in the same request.",
+        fix: "Pass configuration to replace it, or clear:['configuration'] to remove it, not both.",
+      } };
+    }
     const body: Record<string, unknown> = { view_id };
     if (name !== undefined) body.name = name;
     if (compiled.filter !== undefined) body.filter = compiled.filter;
