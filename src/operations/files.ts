@@ -657,6 +657,25 @@ async function uploadFile({
     // one the block has to match.
     const resolvedType =
       isOctetStream(effectiveType) && uploaded.content_type ? uploaded.content_type : effectiveType;
+    if (attach_to.attach_as === "embed") {
+      const notionType = typeof uploaded.content_type === "string"
+        ? uploaded.content_type.split(";")[0].trim().toLowerCase()
+        : undefined;
+      // Notion can resolve octet-stream from the extension. Never force an
+      // interactive HTML embed if Notion resolved another media type or gave
+      // no confirmation for a caller-declared octet-stream upload.
+      if ((notionType && notionType !== "text/html") ||
+          (isOctetStream(normalizedEffectiveType) && notionType !== "text/html")) {
+        return {
+          ok: false,
+          error: {
+            code: "embed_content_type_unverified",
+            message: `Uploaded as file_upload_id ${uploaded.id}, but Notion returned ${notionType ?? "no content_type"} rather than verified text/html for an interactive embed.`,
+            fix: "The upload succeeded; do not re-upload. Inspect the existing file_upload_id and its MIME before attaching it. Use a file block for non-HTML content.",
+          },
+        };
+      }
+    }
     const kind =
       attach_to.attach_as === "embed"
         ? "embed"
