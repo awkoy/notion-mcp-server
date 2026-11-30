@@ -221,6 +221,16 @@ register({
         },
       };
     }
+    if (params.position !== undefined && parent.type !== "page_id") {
+      return {
+        ok: false,
+        error: {
+          code: "position_parent_invalid",
+          message: "Page position is only supported under a page_id parent.",
+          fix: "Omit position for database/data-source rows or use a page_id parent.",
+        },
+      };
+    }
     const raw: Record<string, unknown> = { ...(params.properties ?? {}) };
     if (params.title && !raw.title) {
       raw.title = {

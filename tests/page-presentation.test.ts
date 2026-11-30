@@ -121,3 +121,25 @@ describe("native icons and page presentation parity", () => {
     );
   });
 });
+
+describe("create_page position parent validation", () => {
+  it.each([
+    { type: "data_source_id", data_source_id: "source-1" },
+    { type: "database_id", database_id: "db-1" },
+  ])("refuses position when parent is $type", async (parent) => {
+    notionStub.pages.create.mockResolvedValue({
+      object: "page", id: "unexpected", url: "https://notion.so/unexpected",
+      parent, properties: {},
+    });
+    const result = await dispatch("create_page", {
+      parent,
+      title: "Unexpected positioned row",
+      position: { type: "page_start" },
+    });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "position_parent_invalid" },
+    });
+    expect(notionStub.pages.create).not.toHaveBeenCalled();
+  });
+});
