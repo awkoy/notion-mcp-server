@@ -674,5 +674,33 @@ describe("ensure_dashboard_widget", () => {
       dry_run: false,
     });
     expect(chartMatch).toMatchObject({ ok: true, data: { action: "existing", widget: { id: "w-chart" } } });
+
+    // A malformed/changed API readback must not be equated with no sorts.
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === "dash-1"
+        ? { ...dashboard(), configuration: { rows: [{ widgets: [{ view_id: "w-chart" }] }] } }
+        : {
+            id: "w-chart", name: "Metrics", type: "chart", data_source_id: "source-1",
+            filter: null, sorts: { property: "Status", direction: "ascending" },
+            configuration: {
+              type: "chart", chart_type: "column",
+              reference_lines: [{ id: "srv-1", value: 10, label: "Target", color: "green", dash_style: "dash" }],
+            },
+          }
+    );
+    const malformedSortReadback = await dispatch("ensure_dashboard_widget", {
+      view_id: "dash-1", data_source_id: "source-1", name: "Metrics", type: "chart",
+      sorts: [],
+      configuration: {
+        type: "chart", chart_type: "column",
+        reference_lines: [{ value: 10, label: "Target", color: "green", dash_style: "dash" }],
+      },
+      dry_run: false,
+    });
+    expect(malformedSortReadback).toMatchObject({
+      ok: false,
+      error: { code: "dashboard_widget_conflict", message: expect.stringContaining("sorts") },
+    });
+    expect(stub.views.create).not.toHaveBeenCalled();
   });
 });

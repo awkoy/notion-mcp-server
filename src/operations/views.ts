@@ -282,7 +282,10 @@ function canonicalViewSorts(
   sorts: unknown,
   properties: Record<string, { id?: string }> = {}
 ): string {
-  if (!Array.isArray(sorts) || sorts.length === 0) return stableStringify(null);
+  if (sorts == null || (Array.isArray(sorts) && sorts.length === 0)) return stableStringify(null);
+  // An unexpected non-array response is unverified, not an empty sort list.
+  // Preserve its shape so an explicit caller sort cannot falsely match it.
+  if (!Array.isArray(sorts)) return stableStringify(sorts);
   const aliases = buildPropertyAliasMap(properties);
   return stableStringify(normalizePropertySelectors(sorts, aliases, new Set(["property"])));
 }
