@@ -526,7 +526,64 @@ describe("typed view and advanced chart configuration", () => {
     expect(notionStub.views.create).not.toHaveBeenCalled();
   });
 
+  it("rejects a valid chart configuration for an existing table view before mutation", async () => {
+    notionStub.views.retrieve.mockResolvedValue({
+      object: "view", id: "v-table", name: "Rows", type: "table",
+    });
+    const result = await dispatch("update_view", {
+      view_id: "v-table",
+      configuration: {
+        type: "chart", chart_type: "donut",
+        value: { aggregator: "count" },
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false, error: { code: "configuration_type_mismatch" },
+    });
+    expect(notionStub.views.retrieve).toHaveBeenCalledWith({ view_id: "v-table" });
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the existing view type cannot be verified", async () => {
+    notionStub.views.retrieve.mockRejectedValue(new Error("Notion read unavailable"));
+    const result = await dispatch("update_view", {
+      view_id: "v-unknown",
+      configuration: {
+        type: "chart", chart_type: "donut",
+        value: { aggregator: "count" },
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false, error: { code: "view_type_unverified" },
+    });
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+
+  it("does not require a type readback when clearing configuration or renaming only", async () => {
+    notionStub.views.retrieve.mockRejectedValue(new Error("Read should not be called"));
+    notionStub.views.update.mockResolvedValue({
+      object: "view", id: "v-table", name: "Renamed", type: "table",
+    });
+    const cleared = await dispatch("update_view", {
+      view_id: "v-table",
+      clear: ["configuration"],
+    });
+    expect(cleared).toMatchObject({ ok: true });
+    expect(notionStub.views.update).toHaveBeenCalledWith({
+      view_id: "v-table", configuration: null,
+    });
+    const renamed = await dispatch("update_view", {
+      view_id: "v-table", name: "Renamed",
+    });
+    expect(renamed).toMatchObject({ ok: true });
+    expect(notionStub.views.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.views.update).toHaveBeenCalledTimes(2);
+  });
+
   it("validates typed configuration updates on update_view", async () => {
+    notionStub.views.retrieve.mockResolvedValue({
+      object: "view", id: "v-donut", name: "Mix", type: "chart",
+    });
     notionStub.views.update.mockImplementation(async (args) => {
       calls.push({ method: "views.update", args });
       return { object: "view", id: "v-donut", name: "Mix", type: "chart" };

@@ -817,6 +817,37 @@ register({
     if (toClear.has("sorts")) body.sorts = null;
     if (toClear.has("configuration")) body.configuration = null;
     const notion = await getClient();
+    // A valid typed configuration is not necessarily valid for the target
+    // view. Fail closed before sending a mutation if the existing type cannot
+    // be retrieved or does not match. Clearing a configuration has no new
+    // type to validate, and should not require an extra read.
+    if (configuration !== undefined && !toClear.has("configuration")) {
+      let targetType: unknown;
+      try {
+        const existing = await notion.views.retrieve({ view_id });
+        targetType = (existing as { type?: unknown }).type;
+      } catch {
+        return { ok: false, error: {
+          code: "view_type_unverified",
+          message: "Could not verify the existing view type before replacing configuration.",
+          fix: "Check get_view for this view_id and retry only after the type is verified.",
+        } };
+      }
+      if (typeof targetType !== "string" || targetType.trim().length === 0) {
+        return { ok: false, error: {
+          code: "view_type_unverified",
+          message: "The retrieved view has no usable type for configuration replacement.",
+          fix: "Inspect get_view(verbose:true) before updating configuration.",
+        } };
+      }
+      if (targetType !== configuration.type) {
+        return { ok: false, error: {
+          code: "configuration_type_mismatch",
+          message: `Existing view type is "${targetType}", but configuration.type is "${configuration.type}".`,
+          fix: `Use a ${targetType} configuration, or select a view of type ${configuration.type}.`,
+        } };
+      }
+    }
     const view = await notion.views.update(asSdk<UpdateViewBody>(body));
     return { ok: true, data: slimView(view, verbose ?? false) };
   }),
