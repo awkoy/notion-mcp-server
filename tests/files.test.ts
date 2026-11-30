@@ -1673,6 +1673,22 @@ describe("upload_file (attach_to)", () => {
     });
   });
 
+  it.each([
+    ["report.pdf", "text/html"],
+    ["dashboard", "text/html"],
+    ["dashboard.html", "application/pdf"],
+  ])("refuses mismatched HTML embed filename/type %s %s before upload", async (filename, content_type) => {
+    const res = await dispatch("upload_file", {
+      filename, content_type, source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(res).toMatchObject({
+      ok: false, error: { code: "unsupported_embed_type" },
+    });
+    expect(notionStub.fileUploads.create).not.toHaveBeenCalled();
+    expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
+  });
+
   it("rejects attach_as:'embed' for non-HTML files before uploading anything", async () => {
     const res = await dispatch("upload_file", {
       filename: "report.pdf",

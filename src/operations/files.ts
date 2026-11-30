@@ -608,16 +608,16 @@ async function uploadFile({
 
   // Check explicit embed compatibility before reading bytes or uploading.
   const normalizedEffectiveType = effectiveType.split(";")[0].trim().toLowerCase();
-  const isHtmlUpload =
-    normalizedEffectiveType === "text/html" ||
-    (isOctetStream(normalizedEffectiveType) && /\.(html?)$/i.test(effectiveFilename));
+  const hasHtmlExtension = /\.(html?)$/i.test(effectiveFilename);
+  const isHtmlUpload = hasHtmlExtension &&
+    (normalizedEffectiveType === "text/html" || isOctetStream(normalizedEffectiveType));
   if (attach_to?.attach_as === "embed" && !isHtmlUpload) {
     return {
       ok: false,
       error: {
         code: "unsupported_embed_type",
-        message: `attach_as='embed' only supports text/html uploads (.html/.htm), received "${effectiveType}".`,
-        fix: "Upload an HTML document with content_type 'text/html' or remove attach_as:'embed'.",
+        message: `attach_as='embed' requires an .html/.htm filename and compatible HTML MIME, received "${effectiveFilename}" ("${effectiveType}").`,
+        fix: "Use a .html or .htm filename with content_type 'text/html', or remove attach_as:'embed'.",
       },
     };
   }
