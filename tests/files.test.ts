@@ -1706,6 +1706,7 @@ describe("upload_file (attach_to)", () => {
   it.each([
     ["application/pdf", "application/octet-stream"],
     ["image/png", "text/html"],
+    [undefined, "text/html"],
     [undefined, "application/octet-stream"],
   ])("refuses active embed when resolved MIME is %s but declared MIME was %s", async (resolvedMime, declaredMime) => {
     notionStub.fileUploads.send.mockResolvedValue({

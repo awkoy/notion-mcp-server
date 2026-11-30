@@ -661,11 +661,10 @@ async function uploadFile({
       const notionType = typeof uploaded.content_type === "string"
         ? uploaded.content_type.split(";")[0].trim().toLowerCase()
         : undefined;
-      // Notion can resolve octet-stream from the extension. Never force an
-      // interactive HTML embed if Notion resolved another media type or gave
-      // no confirmation for a caller-declared octet-stream upload.
-      if ((notionType && notionType !== "text/html") ||
-          (isOctetStream(normalizedEffectiveType) && notionType !== "text/html")) {
+      // Notion can resolve the type from the extension, but the caller's
+      // declared text/html is not independent proof of the uploaded MIME.
+      // Never attach active HTML unless Notion confirms text/html.
+      if (notionType !== "text/html") {
         return {
           ok: false,
           error: {
