@@ -22,16 +22,19 @@ Only top-level Markdown headings are eligible, excluding code fences,
 blockquotes and comments. A same-level or higher-level heading ends the section;
 deeper headings remain inside it. Duplicate matching headings fail rather
 than guessing. `heading_level` can disambiguate different heading depths.
-Native Notion containers and styled HTML-like headings do not share GFM's
-heading boundary rules. This operation conservatively rejects pages containing
-these structures (including unknown-block placeholders) rather than returning
-an incorrectly scoped section. Use `get_page_markdown` or the block API for
-those pages.
+Native Notion containers and raw HTML do not share GFM's heading boundary
+rules. This operation conservatively rejects **all non-comment raw HTML**,
+including inline markup and HTML nested in lists or quotes, rather than
+returning an incorrectly scoped section. Raw HTML in heading text is likewise
+unsupported. Use `get_page_markdown` or native block reads for those pages.
+Fenced/inline code and standalone HTML comments do not trigger this guard.
 
 ## Completeness, provenance and limits
 
-The operation reads the **entire page Markdown twice** using the selected
-`markdown_version` (v1 by default, v2 opt-in). It refuses truncated pages,
+For a **successful** result the operation reads the **entire page Markdown twice**
+using the selected `markdown_version` (v1 by default, v2 opt-in).
+If the first read already fails the heading or section-size checks, no second
+read is made. It refuses truncated pages,
 unknown/inaccessible blocks, Notion content warnings, missing explicit
 completeness metadata and differing snapshots.
 It also refuses full sources above one million characters and selections
@@ -51,5 +54,7 @@ reads may be slower than one full Markdown read. No automatic switching
 between accounts or access scopes, hidden retries, write calls or
 background indexing is added.
 
-The operation is nonbatchable to bound source-read amplification.
+The operation is nonbatchable to prevent **batch-envelope** read amplification.
+It does not limit independent concurrent MCP calls; runtime/API rate controls
+must separately constrain their aggregate load.
 The usual read-only access/allowlist restrictions still apply.

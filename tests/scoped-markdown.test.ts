@@ -82,6 +82,30 @@ describe("get_page_section scoped Markdown source", () => {
       .rejects.toMatchObject({ code: "unsupported_heading_structure" });
   });
 
+  it.each([
+    "## Decision\nPrefix <callout>\n## Nested\n</callout>\n## Next",
+    "## Decision\n<!-- comment --> <toggle>\n## Nested\n</toggle>",
+    "## Decision\n- item <div>\n  child\n## Next",
+    "## Decision\n> inline <section>\n## Next",
+    "## <span>Decision</span>\nBody",
+  ])("rejects inline or nested raw HTML, not just root HTML nodes", async (markdown) => {
+    const get = read(markdown);
+    await expect(compileScopedMarkdownContext(args(get)))
+      .rejects.toMatchObject({ code: "unsupported_heading_structure" });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["missing", "# Other\nBody", "heading_not_found"],
+    ["ambiguous", "## Decision\nA\n## Decision\nB", "ambiguous_heading"],
+    ["oversized", "## Decision\nBody", "section_too_large"],
+  ])("does not perform a second read for %s selections", async (_case, markdown, code) => {
+    const get = read(markdown);
+    await expect(compileScopedMarkdownContext({ ...args(get), maxChars: 8 }))
+      .rejects.toMatchObject({ code });
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it("does not treat native tags in fenced code as source boundaries", async () => {
     const packet = await compileScopedMarkdownContext(args(read(
       "## Decision\n```html\n<callout>\n</callout>\n```\n## End"

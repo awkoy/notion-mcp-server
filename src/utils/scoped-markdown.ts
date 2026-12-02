@@ -27,6 +27,12 @@ const sha256 = (text: string): string =>
 function headingTextOf(nodes: readonly PhrasingContent[]): string {
   return nodes.map((node) => {
     if (node.type === "image") return node.alt ?? "";
+    // Raw HTML in a heading is not necessarily visible text (comments, tags,
+    // Notion-specific markup). Never claim an exact rendered-text match.
+    if (node.type === "html") {
+      throw new ScopedMarkdownError("unsupported_heading_structure",
+        "Cannot determine visible heading text containing raw HTML.");
+    }
     if ("value" in node && typeof node.value === "string") return node.value;
     if ("children" in node && Array.isArray(node.children)) {
       return headingTextOf(node.children as PhrasingContent[]);
@@ -38,15 +44,23 @@ function headingTextOf(nodes: readonly PhrasingContent[]): string {
 type HeadingPosition = { text: string; level: number; offset: number };
 function pageHeadings(markdown: string): HeadingPosition[] {
   const document = parser.parse(markdown) as Root;
-  // GFM does not track Notion-specific unindented XML-like containers across
-  // blank lines, nor does it treat styled <h2> blocks as Markdown headings.
-  // Refuse ambiguous native structures rather than silently mis-scope them.
-  // Root HTML nodes exclude literal tags inside fenced code or blockquotes.
-  const nativeBoundary = /^\s*<\/?(?:h[1-6]|toggle|callout|quote|columns?|tabs?|synced[-_]block(?:[-_]reference)?|meeting-notes(?:-section-[\w-]+)?|details|table|ul|ol|li|todo|unknown)(?=[\s/>])/im;
-  if (document.children.some((node) => node.type === "html" &&
-      !node.value.trimStart().startsWith("<!--") && nativeBoundary.test(node.value))) {
+  // GFM cannot establish native Notion container boundaries. Raw HTML may
+  // occur inline or nested in lists/quotes, not only in root HTML nodes.
+  // Conservatively reject any non-comment HTML rather than silently treating
+  // an unrecognized container as ordinary Markdown. Code nodes remain safe.
+  const hasUnsupportedHtml = (node: { type: string; value?: unknown; children?: unknown }): boolean => {
+    if (node.type === "code" || node.type === "inlineCode") return false;
+    if (node.type === "html" && typeof node.value === "string") {
+      const withoutComments = node.value.replace(/<!--[\s\S]*?-->/g, "");
+      if (withoutComments.trim().length > 0) return true;
+    }
+    return Array.isArray(node.children) && node.children.some((child) =>
+      !!child && typeof child === "object" && "type" in child &&
+      hasUnsupportedHtml(child as { type: string; value?: unknown; children?: unknown }));
+  };
+  if (document.children.some(hasUnsupportedHtml)) {
     throw new ScopedMarkdownError("unsupported_heading_structure",
-      "Cannot establish heading boundaries in native Notion containers or styled headings; use an unscoped Markdown or block read.");
+      "Cannot establish heading boundaries with raw HTML; use an unscoped Markdown or native block read.");
   }
   // Ordinary top-level Markdown headings count; code and quoted headings do not.
   return document.children.filter((node): node is Heading => node.type === "heading")
@@ -96,11 +110,8 @@ export async function compileScopedMarkdownContext({
     throw new ScopedMarkdownError("invalid_limit", "Maximum returned characters must be 1 through 100000.");
   }
   const first = completeSource(await readMarkdown(pageId));
-  const second = completeSource(await readMarkdown(pageId));
-  if (first !== second) {
-    throw new ScopedMarkdownError("source_changed_during_read",
-      "Two complete Markdown snapshots differed; do not use a stale selection.");
-  }
+  // Validate scope and output size before paying for a second full-page read.
+  // Never return successful content without re-reading and comparing below.
   const headings = pageHeadings(first);
   if (headings.some((h) => h.offset < 0)) {
     throw new ScopedMarkdownError("unpositioned_heading", "Cannot establish a complete section boundary.");
@@ -123,6 +134,11 @@ export async function compileScopedMarkdownContext({
   if (content.length > maxChars) {
     throw new ScopedMarkdownError("section_too_large",
       "The selected section exceeds max_chars; read a narrower section.");
+  }
+  const second = completeSource(await readMarkdown(pageId));
+  if (first !== second) {
+    throw new ScopedMarkdownError("source_changed_during_read",
+      "Two complete Markdown snapshots differed; do not use a stale selection.");
   }
   return {
     page_id: pageId,
