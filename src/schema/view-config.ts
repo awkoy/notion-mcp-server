@@ -13,10 +13,10 @@ export const VIEW_TYPES = [
   "dashboard",
 ] as const;
 
-export const VIEW_PROPERTY_CONFIG_SCHEMA = z.object({
+export const VIEW_PROPERTY_CONFIG_SCHEMA = z.looseObject({
   property_id: z.string().min(1).describe("Property ID (or 'title')."),
   visible: z.boolean().optional(),
-  width: z.number().int().min(1).optional(),
+  width: z.number().min(0).optional(),
   wrap: z.boolean().optional(),
   status_show_as: z.enum(["select", "checkbox"]).optional(),
   card_property_width_mode: z.enum(["full_line", "inline"]).optional(),
@@ -26,62 +26,62 @@ export const VIEW_PROPERTY_CONFIG_SCHEMA = z.object({
   time_format: z.enum(["12_hour", "24_hour", "hidden"]).optional(),
 });
 
-export const GROUP_SORT_SCHEMA = z.object({
+export const GROUP_SORT_SCHEMA = z.looseObject({
   type: z.enum(["manual", "ascending", "descending"]),
 });
 
 const FORMULA_SUB_GROUP_BY_SCHEMA = z.discriminatedUnion("type", [
-  z.object({
+  z.looseObject({
     type: z.literal("date"),
     group_by: z.enum(["relative", "day", "week", "month", "year"]),
     sort: GROUP_SORT_SCHEMA,
     start_day_of_week: z.union([z.literal(0), z.literal(1)]).optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("text"),
     group_by: z.enum(["exact", "alphabet_prefix"]),
     sort: GROUP_SORT_SCHEMA,
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("number"),
     sort: GROUP_SORT_SCHEMA,
-    range_start: z.number().int().optional(),
-    range_end: z.number().int().optional(),
-    range_size: z.number().int().min(1).optional(),
+    range_start: z.number().optional(),
+    range_end: z.number().optional(),
+    range_size: z.number().min(0).optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("checkbox"),
     sort: GROUP_SORT_SCHEMA,
   }),
 ]);
 
 export const GROUP_BY_CONFIG_SCHEMA = z.discriminatedUnion("type", [
-  z.object({
+  z.looseObject({
     type: z.enum(["select", "multi_select"]),
     property_id: z.string().min(1),
     sort: GROUP_SORT_SCHEMA,
     hide_empty_groups: z.boolean().optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("status"),
     property_id: z.string().min(1),
     group_by: z.enum(["group", "option"]),
     sort: GROUP_SORT_SCHEMA,
     hide_empty_groups: z.boolean().optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.enum(["person", "created_by", "last_edited_by"]),
     property_id: z.string().min(1),
     sort: GROUP_SORT_SCHEMA,
     hide_empty_groups: z.boolean().optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("relation"),
     property_id: z.string().min(1),
     sort: GROUP_SORT_SCHEMA,
     hide_empty_groups: z.boolean().optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.enum(["date", "created_time", "last_edited_time"]),
     property_id: z.string().min(1),
     group_by: z.enum(["relative", "day", "week", "month", "year"]),
@@ -89,29 +89,29 @@ export const GROUP_BY_CONFIG_SCHEMA = z.discriminatedUnion("type", [
     hide_empty_groups: z.boolean().optional(),
     start_day_of_week: z.union([z.literal(0), z.literal(1)]).optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.enum(["text", "title", "url", "email", "phone_number"]),
     property_id: z.string().min(1),
     group_by: z.enum(["exact", "alphabet_prefix"]),
     sort: GROUP_SORT_SCHEMA,
     hide_empty_groups: z.boolean().optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("number"),
     property_id: z.string().min(1),
     sort: GROUP_SORT_SCHEMA,
     hide_empty_groups: z.boolean().optional(),
-    range_start: z.number().int().optional(),
-    range_end: z.number().int().optional(),
-    range_size: z.number().int().min(1).optional(),
+    range_start: z.number().optional(),
+    range_end: z.number().optional(),
+    range_size: z.number().min(0).optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("checkbox"),
     property_id: z.string().min(1),
     sort: GROUP_SORT_SCHEMA,
     hide_empty_groups: z.boolean().optional(),
   }),
-  z.object({
+  z.looseObject({
     type: z.literal("formula"),
     property_id: z.string().min(1),
     group_by: FORMULA_SUB_GROUP_BY_SCHEMA,
@@ -119,12 +119,12 @@ export const GROUP_BY_CONFIG_SCHEMA = z.discriminatedUnion("type", [
   }),
 ]);
 
-export const COVER_CONFIG_SCHEMA = z.object({
+export const COVER_CONFIG_SCHEMA = z.looseObject({
   type: z.enum(["page_cover", "page_content", "property"]),
   property_id: z.string().optional(),
 });
 
-export const SUBTASK_CONFIG_SCHEMA = z.object({
+export const SUBTASK_CONFIG_SCHEMA = z.looseObject({
   property_id: z.string().optional(),
   display_mode: z.enum(["show", "hidden", "flattened", "disabled"]).optional(),
   filter_scope: z.enum(["parents", "parents_and_subitems", "subitems"]).optional(),
@@ -167,12 +167,12 @@ export const CHART_REFERENCE_LINE_COLORS = [
   "red",
 ] as const;
 
-export const CHART_AGGREGATION_SCHEMA = z.object({
+export const CHART_AGGREGATION_SCHEMA = z.looseObject({
   aggregator: z.enum(CHART_AGGREGATORS).describe("Metric aggregator function."),
   property_id: z.string().min(1).optional().describe("Property ID for property-level aggregators."),
 });
 
-export const CHART_REFERENCE_LINE_SCHEMA = z.object({
+export const CHART_REFERENCE_LINE_SCHEMA = z.looseObject({
   value: z.number(),
   label: z.string(),
   color: z.enum(CHART_REFERENCE_LINE_COLORS),
@@ -196,7 +196,7 @@ export const CHART_COLOR_THEMES = [
 ] as const;
 export const VIEW_HEIGHTS = ["small", "medium", "large", "extra_large"] as const;
 
-export const TABLE_VIEW_CONFIG_SCHEMA = z.object({
+export const TABLE_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("table"),
   properties: z.array(VIEW_PROPERTY_CONFIG_SCHEMA).max(100).nullable().optional(),
   group_by: GROUP_BY_CONFIG_SCHEMA.nullable().optional(),
@@ -206,7 +206,7 @@ export const TABLE_VIEW_CONFIG_SCHEMA = z.object({
   show_vertical_lines: z.boolean().optional(),
 });
 
-export const BOARD_VIEW_CONFIG_SCHEMA = z.object({
+export const BOARD_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("board"),
   group_by: GROUP_BY_CONFIG_SCHEMA,
   sub_group_by: GROUP_BY_CONFIG_SCHEMA.nullable().optional(),
@@ -217,7 +217,7 @@ export const BOARD_VIEW_CONFIG_SCHEMA = z.object({
   card_layout: z.enum(["list", "compact"]).nullable().optional(),
 });
 
-export const CALENDAR_VIEW_CONFIG_SCHEMA = z.object({
+export const CALENDAR_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("calendar"),
   date_property_id: z.string().min(1),
   properties: z.array(VIEW_PROPERTY_CONFIG_SCHEMA).max(100).nullable().optional(),
@@ -225,7 +225,7 @@ export const CALENDAR_VIEW_CONFIG_SCHEMA = z.object({
   show_weekends: z.boolean().nullable().optional(),
 });
 
-export const TIMELINE_VIEW_CONFIG_SCHEMA = z.object({
+export const TIMELINE_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("timeline"),
   date_property_id: z.string().min(1),
   end_date_property_id: z.string().min(1).nullable().optional(),
@@ -244,15 +244,15 @@ export const TIMELINE_VIEW_CONFIG_SCHEMA = z.object({
         "year",
         "5_years",
       ]),
-      center_timestamp: z.number().int().optional(),
+      center_timestamp: z.number().optional(),
     })
     .nullable()
     .optional(),
-  arrows_by: z.object({ property_id: z.string().nullable().optional() }).nullable().optional(),
+  arrows_by: z.looseObject({ property_id: z.string().nullable().optional() }).nullable().optional(),
   color_by: z.boolean().nullable().optional(),
 });
 
-export const GALLERY_VIEW_CONFIG_SCHEMA = z.object({
+export const GALLERY_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("gallery"),
   properties: z.array(VIEW_PROPERTY_CONFIG_SCHEMA).max(100).nullable().optional(),
   cover: COVER_CONFIG_SCHEMA.nullable().optional(),
@@ -261,19 +261,19 @@ export const GALLERY_VIEW_CONFIG_SCHEMA = z.object({
   card_layout: z.enum(["list", "compact"]).nullable().optional(),
 });
 
-export const LIST_VIEW_CONFIG_SCHEMA = z.object({
+export const LIST_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("list"),
   properties: z.array(VIEW_PROPERTY_CONFIG_SCHEMA).max(100).nullable().optional(),
 });
 
-export const MAP_VIEW_CONFIG_SCHEMA = z.object({
+export const MAP_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("map"),
   height: z.enum(VIEW_HEIGHTS).nullable().optional(),
   map_by: z.string().min(1).nullable().optional(),
   properties: z.array(VIEW_PROPERTY_CONFIG_SCHEMA).max(100).nullable().optional(),
 });
 
-export const FORM_VIEW_CONFIG_SCHEMA = z.object({
+export const FORM_VIEW_CONFIG_SCHEMA = z.looseObject({
   type: z.literal("form"),
   is_form_closed: z.boolean().nullable().optional(),
   anonymous_submissions: z.boolean().nullable().optional(),
@@ -284,7 +284,7 @@ export const FORM_VIEW_CONFIG_SCHEMA = z.object({
 });
 
 export const CHART_VIEW_CONFIG_SCHEMA = z
-  .object({
+  .looseObject({
     type: z.literal("chart"),
     chart_type: z.enum(CHART_TYPES),
     x_axis: GROUP_BY_CONFIG_SCHEMA.nullable().optional(),
@@ -328,13 +328,8 @@ export const CHART_VIEW_CONFIG_SCHEMA = z
         message: "y_axis_min cannot exceed y_axis_max.",
       });
     }
-    if ((cfg.chart_type === "number" || cfg.chart_type === "donut") && !cfg.value && !cfg.y_axis) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["value"],
-        message: `${cfg.chart_type} charts require \`value\` (or \`y_axis\`) aggregation.`,
-      });
-    }
+    // Notion supports results-mode charts using property axes without a
+    // value/y_axis aggregation. Do not impose an API rule that is not there.
   });
 
 export const VIEW_CONFIGURATION_SCHEMA = z

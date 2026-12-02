@@ -21,6 +21,7 @@ vi.mock("../src/services/notion.js", () => ({ getClient: async () => notionStub 
 
 import { initOperations } from "../src/operations/index.js";
 import { dispatch } from "../src/dispatch/index.js";
+import { APIResponseError } from "../src/utils/notion-sdk-runtime.js";
 
 beforeAll(async () => {
   await initOperations();
@@ -489,7 +490,7 @@ describe("typed view and advanced chart configuration", () => {
     expect(calls[0].args).toMatchObject({ configuration: config });
   });
 
-  it("rejects mismatched configuration.type, invalid y_axis range, and number chart without value", async () => {
+  it("rejects mismatched configuration.type and invalid y_axis ranges", async () => {
     const mismatch = await dispatch("create_view", {
       database_id: "db-1",
       data_source_id: "ds-1",
@@ -515,15 +516,43 @@ describe("typed view and advanced chart configuration", () => {
     });
     expect(invertedRange).toMatchObject({ ok: false });
 
-    const missingNumberValue = await dispatch("create_view", {
-      database_id: "db-1",
-      data_source_id: "ds-1",
-      name: "KPI",
-      type: "chart",
-      configuration: { type: "chart", chart_type: "number" },
-    });
-    expect(missingNumberValue).toMatchObject({ ok: false });
     expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+
+  it("accepts results-mode donuts without inventing an aggregation requirement", async () => {
+    notionStub.views.create.mockResolvedValue({
+      object: "view", id: "v-results", name: "Results", type: "chart",
+    });
+    const config = {
+      type: "chart", chart_type: "donut",
+      x_axis_property_id: "prop-x", y_axis_property_id: "prop-y",
+      colour_theme: "blue",
+      reference_lines: [{ value: 10, label: "Target", color: "green", dash_style: "dash",
+        provider_extension: "keep" }],
+    };
+    const result = await dispatch("create_view", {
+      database_id: "db-1", data_source_id: "ds-1",
+      name: "Results", type: "chart", configuration: config,
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(notionStub.views.create.mock.calls[0][0]).toMatchObject({
+      configuration: config,
+    });
+  });
+
+  it("preserves Notion object-not-found errors on configuration preflight reads", async () => {
+    notionStub.views.retrieve.mockRejectedValue(
+      Object.assign(Object.create(APIResponseError.prototype), {
+        code: "object_not_found", status: 404, message: "View not found",
+      })
+    );
+    const result = await dispatch("update_view", {
+      view_id: "missing-view",
+      configuration: { type: "chart", chart_type: "donut",
+        y_axis: { aggregator: "count" } },
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "object_not_found" } });
+    expect(notionStub.views.update).not.toHaveBeenCalled();
   });
 
   it.each([undefined, "", " ", 42])(
@@ -581,7 +610,7 @@ describe("typed view and advanced chart configuration", () => {
     expect(notionStub.views.update).not.toHaveBeenCalled();
   });
 
-  it("fails closed when the existing view type cannot be verified", async () => {
+  it("fails closed without mutation when the existing view lookup fails", async () => {
     notionStub.views.retrieve.mockRejectedValue(new Error("Notion read unavailable"));
     const result = await dispatch("update_view", {
       view_id: "v-unknown",
@@ -591,7 +620,7 @@ describe("typed view and advanced chart configuration", () => {
       },
     });
     expect(result).toMatchObject({
-      ok: false, error: { code: "view_type_unverified" },
+      ok: false, error: { code: "internal_error" },
     });
     expect(notionStub.views.update).not.toHaveBeenCalled();
   });

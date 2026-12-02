@@ -108,7 +108,7 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
       "type": "chart",
       "chart_type": "donut",
       "x_axis": { "type": "status", "property_id": "<status-prop-id>", "group_by": "option", "sort": { "type": "ascending" } },
-      "value": { "aggregator": "count" },
+      "y_axis": { "aggregator": "count" },
       "donut_labels": "name_and_value",
       "color_theme": "colorful"
     }

@@ -829,17 +829,11 @@ register({
     // be retrieved or does not match. Clearing a configuration has no new
     // type to validate, and should not require an extra read.
     if (configuration !== undefined && !toClear.has("configuration")) {
-      let targetType: unknown;
-      try {
-        const existing = await notion.views.retrieve({ view_id });
-        targetType = (existing as { type?: unknown }).type;
-      } catch {
-        return { ok: false, error: {
-          code: "view_type_unverified",
-          message: "Could not verify the existing view type before replacing configuration.",
-          fix: "Check get_view for this view_id and retry only after the type is verified.",
-        } };
-      }
+      // Let the operation error handler preserve genuine Notion retrieve
+      // failures (object_not_found, restricted_resource, rate_limited, etc.).
+      // A successful response without a usable type is handled separately.
+      const existing = await notion.views.retrieve({ view_id });
+      const targetType: unknown = (existing as { type?: unknown }).type;
       if (typeof targetType !== "string" || targetType.trim().length === 0) {
         return { ok: false, error: {
           code: "view_type_unverified",
