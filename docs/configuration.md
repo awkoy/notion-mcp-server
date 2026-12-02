@@ -100,6 +100,8 @@ The server stats the file before reading it and refuses anything that isn't a re
 
 **Error codes.** `path_not_allowed` (outside the root, a dot-named path or a system or app-data folder, or any path over HTTP without a root), `validation_error` (a path that doesn't exist or can't be read, or isn't a regular file), `url_refused` (a scheme other than http(s), or a host that resolves to a non-public address), `too_large`, `timeout`, and `fetch_failed` (DNS failure, a non-2xx answer, too many redirects).
 
+**Attachment errors.** `remote_html_embed_refused` (URL-sourced HTML cannot become an embed; no fetch/upload occurs), `unsupported_embed_type` (wrong filename or MIME), and `embed_content_type_unverified` (Notion did not confirm text/html after upload; reuse the returned file_upload_id and do not re-upload). `attach_to.attach_as` supports `auto`, `file`, and trusted local/base64 `embed` modes.
+
 ### File URLs and `notion-file:` refs
 
 Notion mints a fresh signed S3 URL for every hosted file on every read: about 1,650 characters (~500 tokens), valid for an hour, different each time, and easy for a small model to mangle. `NOTION_FILE_URLS=ref` replaces them in slim responses (`get_page`, `search_pages`, `query_database`, `query_view`, `get_block`, `get_block_children`, …) with short, stable refs.

@@ -1652,6 +1652,135 @@ describe("upload_file (attach_to)", () => {
     }
   );
 
+  it("refuses URL-sourced HTML embeds before network access or any Notion write", async () => {
+    const res = await dispatch("upload_file", {
+      filename: "widget.html", content_type: "text/html",
+      source: { type: "url", url: "https://example.invalid/widget.html" },
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: "remote_html_embed_refused" } });
+    expect(notionStub.fileUploads.create).not.toHaveBeenCalled();
+    expect(notionStub.fileUploads.send).not.toHaveBeenCalled();
+    expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
+  });
+
+  it.each([["file", "file"], ["auto", "image"]])(
+    "uses the requested %s attachment mode for a PNG",
+    async (attach_as, expectedType) => {
+      const res = await dispatch("upload_file", {
+        filename: "chart.png", source, attach_to: { block_id: PAGE, attach_as },
+      });
+      assertOk(res);
+      expect(res.data).toMatchObject({ block_type: expectedType });
+      expect(notionStub.blocks.children.append.mock.calls[0][0].children[0].type)
+        .toBe(expectedType);
+    }
+  );
+
+  it("attaches text/html as an embed block when attach_as is 'embed'", async () => {
+    notionStub.fileUploads.send.mockResolvedValue({
+      id: "fu-att", status: "uploaded", content_type: "text/html",
+    });
+    const res = await dispatch("upload_file", {
+      filename: "widget.html",
+      content_type: "text/html",
+      source,
+      attach_to: { block_id: PAGE, caption: "Interactive widget", attach_as: "embed" },
+    });
+    assertOk(res);
+    expect(res.data).toMatchObject({ file_upload_id: "fu-att", block_type: "embed" });
+    const block = notionStub.blocks.children.append.mock.calls[0][0].children[0];
+    expect(block).toEqual({
+      object: "block",
+      type: "embed",
+      embed: {
+        type: "file_upload",
+        file_upload: { id: "fu-att" },
+        caption: [{ type: "text", text: { content: "Interactive widget" } }],
+      },
+    });
+  });
+
+  it.each([
+    ["report.pdf", "text/html"],
+    ["dashboard", "text/html"],
+    ["dashboard.html", "application/pdf"],
+  ])("refuses mismatched HTML embed filename/type %s %s before upload", async (filename, content_type) => {
+    const res = await dispatch("upload_file", {
+      filename, content_type, source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(res).toMatchObject({
+      ok: false, error: { code: "unsupported_embed_type" },
+    });
+    expect(notionStub.fileUploads.create).not.toHaveBeenCalled();
+    expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
+  });
+
+  it("rejects attach_as:'embed' for non-HTML files before uploading anything", async () => {
+    const res = await dispatch("upload_file", {
+      filename: "report.pdf",
+      content_type: "application/pdf",
+      source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: "unsupported_embed_type" } });
+    expect(notionStub.fileUploads.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["application/pdf", "application/octet-stream"],
+    ["image/png", "text/html"],
+    [undefined, "text/html"],
+    [undefined, "application/octet-stream"],
+  ])("refuses active embed when resolved MIME is %s but declared MIME was %s", async (resolvedMime, declaredMime) => {
+    notionStub.fileUploads.send.mockResolvedValue({
+      id: "fu-att", status: "uploaded", ...(resolvedMime ? { content_type: resolvedMime } : {}),
+    });
+    const result = await dispatch("upload_file", {
+      filename: "widget.html", content_type: declaredMime, source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(result).toMatchObject({
+      ok: false, error: {
+        code: "embed_content_type_unverified",
+        message: expect.stringContaining("fu-att"),
+        fix: expect.stringContaining("do not re-upload"),
+      },
+    });
+    expect(notionStub.fileUploads.create).toHaveBeenCalledTimes(1);
+    expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
+  });
+
+  it("attaches an octet-stream .htm only after Notion resolves it to HTML", async () => {
+    notionStub.fileUploads.send.mockResolvedValue({
+      id: "fu-att", status: "uploaded", content_type: "text/html",
+    });
+    const result = await dispatch("upload_file", {
+      filename: "dashboard.htm", content_type: "application/octet-stream", source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    assertOk(result);
+    expect(result.data).toMatchObject({ file_upload_id: "fu-att", block_type: "embed" });
+    expect(notionStub.blocks.children.append).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves file_upload_id and embed recovery snippet when embed attachment fails", async () => {
+    notionStub.fileUploads.send.mockResolvedValue({
+      id: "fu-att", status: "uploaded", content_type: "text/html",
+    });
+    notionStub.blocks.children.append.mockRejectedValueOnce(new Error("append rejected"));
+    const res = await dispatch("upload_file", {
+      filename: "dashboard.htm",
+      source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    }) as { ok: false; error: { code: string; message: string; fix: string } };
+    expect(res.ok).toBe(false);
+    expect(res.error.code).toBe("attach_failed");
+    expect(res.error.message).toContain("fu-att");
+    expect(res.error.fix).toContain('type: "embed"');
+  });
+
   it("for an extension the server does not map, picks the block from the type Notion resolved", async () => {
     notionStub.fileUploads.send.mockResolvedValue({
       id: "fu-att",

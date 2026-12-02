@@ -509,6 +509,12 @@ const AttachToSchema = z
     caption: z.string().optional().describe("Caption for the new block, as plain text."),
     after: notionId("block").optional().describe("Append immediately after this block ID (legacy ordering)."),
     position: z.enum(["start", "end"]).optional().describe("Append at start or end. Preferred over `after`."),
+    attach_as: z
+      .enum(["auto", "file", "embed"])
+      .optional()
+      .describe(
+        "Override block attachment type. Use 'embed' only for a trusted local-path or base64 .html/.htm upload; URL-source embeds are refused. 'file' forces a file block, 'auto' follows the MIME."
+      ),
   })
   .refine((v) => !(v.after && v.position), {
     message: "Pass at most one of `after` or `position`.",
@@ -540,7 +546,7 @@ register({
   access: "write",
   domain: "files",
   description:
-    "Upload a file via Notion's file_uploads API. Handles single-part (one create + one send) and multi-part (create + N sends + complete) transparently.\n\nSource shapes:\n  • Local path:   `source: { type: \"path\", path: \"/abs/or/~/file.pdf\" }` (server reads the file directly — preferred for local files; filename is derived from the path if omitted). Confined to NOTION_UPLOAD_ROOT when it is set. Without it, refused over the HTTP transport, and over stdio refused for paths through a dot-named file or directory (~/.ssh, .env) or under system and app-data folders (/proc, /dev, ~/Library, %APPDATA%).\n  • Base64 bytes: `source: { type: \"base64\", data: \"<b64 string>\" }`\n  • Public URL:   `source: { type: \"url\", url: \"https://example.com/file.pdf\" }` (the server fetches it: http(s) only, public addresses only, redirects checked the same way, time-limited).\n\n`mode` is picked from the size when omitted: \"single\" up to 20 MiB, \"multi\" above. Files over NOTION_UPLOAD_MAX_BYTES (default 1 GiB) are refused before they are read; Notion's own limit is 5 MiB per file on free workspaces and 5 GiB on paid.\n\n`content_type` defaults to the type for the filename's extension; an extension the server does not know is sent as application/octet-stream and Notion resolves it from the filename.\n\nPass `attach_to` to place the file on a page in the same call — without it the result is a file_upload_id that nothing references yet.\n  • `attach_to: { block_id: \"<page-or-block-id>\", caption?: \"...\", position?: \"start\"|\"end\", after?: \"<block-id>\" }` — same placement fields as append_blocks.\n  • The block type follows the content type: image/* → image, video/* → video, audio/* → audio, application/pdf → pdf, anything else (CAD and 3D included) → file.\n  • The result then carries `block_id` and `block_type` next to `file_upload_id`. If the append fails after the upload, the error names the file_upload_id so it can be placed with append_blocks instead of re-uploaded.\n\nExample: `{ source: { type: \"path\", path: \"~/Desktop/chart.png\" }, attach_to: { block_id: \"<page-id>\", caption: \"Q3 revenue\" } }`",
+    "Upload a file via Notion's file_uploads API. Handles single-part (one create + one send) and multi-part (create + N sends + complete) transparently.\n\nSource shapes:\n  • Local path:   `source: { type: \"path\", path: \"/abs/or/~/file.pdf\" }` (server reads the file directly — preferred for local files; filename is derived from the path if omitted). Confined to NOTION_UPLOAD_ROOT when it is set. Without it, refused over the HTTP transport, and over stdio refused for paths through a dot-named file or directory (~/.ssh, .env) or under system and app-data folders (/proc, /dev, ~/Library, %APPDATA%).\n  • Base64 bytes: `source: { type: \"base64\", data: \"<b64 string>\" }`\n  • Public URL:   `source: { type: \"url\", url: \"https://example.com/file.pdf\" }` (the server fetches it: http(s) only, public addresses only, redirects checked the same way, time-limited).\n\n`mode` is picked from the size when omitted: \"single\" up to 20 MiB, \"multi\" above. Files over NOTION_UPLOAD_MAX_BYTES (default 1 GiB) are refused before they are read; Notion's own limit is 5 MiB per file on free workspaces and 5 GiB on paid.\n\n`content_type` defaults to the type for the filename's extension; an extension the server does not know is sent as application/octet-stream and Notion resolves it from the filename.\n\nPass `attach_to` to place the file on a page in the same call — without it the result is only a file_upload_id. `attach_to.attach_as` supports 'auto' (MIME-based), 'file' (ordinary attachment), and 'embed' (Notion-hosted HTML). URL sources cannot be embedded; use a reviewed path or base64 source.\n  • `attach_to: { block_id: \"<page-or-block-id>\", caption?: \"...\", position?: \"start\"|\"end\", after?: \"<block-id>\" }` — same placement fields as append_blocks.\n  • The block type follows the content type: image/* → image, video/* → video, audio/* → audio, application/pdf → pdf, anything else (CAD and 3D included) → file.\n  • The result then carries `block_id` and `block_type` next to `file_upload_id`. If the append fails after the upload, the error names the file_upload_id so it can be placed with append_blocks instead of re-uploaded.\n\nExample: `{ source: { type: \"path\", path: \"~/Desktop/chart.png\" }, attach_to: { block_id: \"<page-id>\", caption: \"Q3 revenue\" } }`",
   batchable: false,
   schema: UploadFileParams,
   example: {
@@ -565,6 +571,15 @@ async function uploadFile({
   source,
   attach_to,
 }: z.infer<typeof UploadFileParams>): Promise<OperationResult> {
+  // A remote URL is not authorization to persist executable HTML in a
+  // workspace. Refuse this combination before DNS, network or file upload.
+  if (attach_to?.attach_as === "embed" && source.type === "url") {
+    return { ok: false, error: {
+      code: "remote_html_embed_refused",
+      message: "HTML embeds cannot be created from remote URL sources.",
+      fix: "Supply a reviewed local path or base64 HTML file for an embed; attach remote files as ordinary files instead.",
+    } };
+  }
   // Resolved once: the policy check, the default filename and the read all
   // use the same real path.
   const resolvedPath =
@@ -596,6 +611,22 @@ async function uploadFile({
         code: "validation_error",
         message: `Could not infer content_type from filename "${effectiveFilename}": it has no extension, and Notion resolves the type from one or the other.`,
         fix: "Give `filename` its extension (e.g. \"report.pdf\"), or pass `content_type` explicitly (e.g. \"application/pdf\"). See https://developers.notion.com/docs/working-with-files-and-media for the supported types.",
+      },
+    };
+  }
+
+  // Check explicit embed compatibility before reading bytes or uploading.
+  const normalizedEffectiveType = effectiveType.split(";")[0].trim().toLowerCase();
+  const hasHtmlExtension = /\.(html?)$/i.test(effectiveFilename);
+  const isHtmlUpload = hasHtmlExtension &&
+    (normalizedEffectiveType === "text/html" || isOctetStream(normalizedEffectiveType));
+  if (attach_to?.attach_as === "embed" && !isHtmlUpload) {
+    return {
+      ok: false,
+      error: {
+        code: "unsupported_embed_type",
+        message: `attach_as='embed' requires an .html/.htm filename and compatible HTML MIME, received "${effectiveFilename}" ("${effectiveType}").`,
+        fix: "Use a .html or .htm filename with content_type 'text/html', or remove attach_as:'embed'.",
       },
     };
   }
@@ -633,9 +664,32 @@ async function uploadFile({
     if (!attach_to) return { ok: true, data };
     // For octet-stream, the type Notion resolved from the extension is the
     // one the block has to match.
-    const kind = blockTypeFor(
-      isOctetStream(effectiveType) && uploaded.content_type ? uploaded.content_type : effectiveType
-    );
+    const resolvedType =
+      isOctetStream(effectiveType) && uploaded.content_type ? uploaded.content_type : effectiveType;
+    if (attach_to.attach_as === "embed") {
+      const notionType = typeof uploaded.content_type === "string"
+        ? uploaded.content_type.split(";")[0].trim().toLowerCase()
+        : undefined;
+      // Notion can resolve the type from the extension, but the caller's
+      // declared text/html is not independent proof of the uploaded MIME.
+      // Never attach active HTML unless Notion confirms text/html.
+      if (notionType !== "text/html") {
+        return {
+          ok: false,
+          error: {
+            code: "embed_content_type_unverified",
+            message: `Uploaded as file_upload_id ${uploaded.id}, but Notion returned ${notionType ?? "no content_type"} rather than verified text/html for an interactive embed.`,
+            fix: "The upload succeeded; do not re-upload. Inspect the existing file_upload_id and its MIME before attaching it. Use a file block for non-HTML content.",
+          },
+        };
+      }
+    }
+    const kind =
+      attach_to.attach_as === "embed"
+        ? "embed"
+        : attach_to.attach_as === "file"
+          ? "file"
+          : blockTypeFor(resolvedType);
     const block = {
       object: "block",
       type: kind,
