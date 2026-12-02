@@ -1652,7 +1652,32 @@ describe("upload_file (attach_to)", () => {
     }
   );
 
-  it("attaches text/html as an interactive embed block when attach_as is 'embed'", async () => {
+  it("refuses URL-sourced HTML embeds before network access or any Notion write", async () => {
+    const res = await dispatch("upload_file", {
+      filename: "widget.html", content_type: "text/html",
+      source: { type: "url", url: "https://example.invalid/widget.html" },
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: "remote_html_embed_refused" } });
+    expect(notionStub.fileUploads.create).not.toHaveBeenCalled();
+    expect(notionStub.fileUploads.send).not.toHaveBeenCalled();
+    expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
+  });
+
+  it.each([["file", "file"], ["auto", "image"]])(
+    "uses the requested %s attachment mode for a PNG",
+    async (attach_as, expectedType) => {
+      const res = await dispatch("upload_file", {
+        filename: "chart.png", source, attach_to: { block_id: PAGE, attach_as },
+      });
+      assertOk(res);
+      expect(res.data).toMatchObject({ block_type: expectedType });
+      expect(notionStub.blocks.children.append.mock.calls[0][0].children[0].type)
+        .toBe(expectedType);
+    }
+  );
+
+  it("attaches text/html as an embed block when attach_as is 'embed'", async () => {
     notionStub.fileUploads.send.mockResolvedValue({
       id: "fu-att", status: "uploaded", content_type: "text/html",
     });
