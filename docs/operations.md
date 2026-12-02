@@ -1,6 +1,6 @@
 # Tools, calls and resources
 
-The [README](../README.md#tools-and-operations) lists the 49 operations. This page shows what a call looks like on the wire, which is mostly useful when you're debugging an agent or writing your own client. Models learn all of this from the tool schemas, so you don't need to teach it to them.
+The [README](../README.md#tools-and-operations) lists the 52 operations. This page shows what a call looks like on the wire, which is mostly useful when you're debugging an agent or writing your own client. Models learn all of this from the tool schemas, so you don't need to teach it to them.
 
 ## Three tools
 
@@ -97,6 +97,18 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
+// update page presentation (native Notion icon, cover, lock), properties or a template via update_page;
+// erase_content:true erases existing blocks and is subject to destructive confirmation
+{
+  "operation": "update_page",
+  "payload": {
+    "page_id": "<page-id>",
+    "icon": { "type": "icon", "icon": { "name": "gavel", "color": "blue" } },
+    "cover": { "type": "external", "external": { "url": "https://example.com/cover.png" } },
+    "is_locked": false
+  }
+}
+
 // upload a file and place it on a page in one call
 {
   "operation": "upload_file",
@@ -130,7 +142,7 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
 
 ## Silent page writes
 
-`create_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page`, `trash_page` and `restore_page` take an optional `notifications: { "mode": "silent" | "default" }`. In a batch it goes on each item.
+`create_page`, `update_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page`, `trash_page` and `restore_page` take an optional `notifications: { "mode": "silent" | "default" }`. In a batch it goes on each item.
 
 `silent` skips page update notifications, @mention notifications and notifications to people added to a Person property. Database automations, reminders and connection webhooks still run, and page history, page activity and audit logs still record the change. Leaving the field out, or passing `default`, gives Notion's standard behaviour.
 
@@ -150,7 +162,7 @@ Every mutating operation accepts `{ items: [...] }` and returns a result per ite
 
 ## Fewer properties in a response
 
-`search_pages`, `create_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page`, `trash_page` and `restore_page` take `filter_properties`, a list of property names or ids. Notion then returns only those properties.
+`search_pages`, `create_page`, `update_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page`, `trash_page` and `restore_page` take `filter_properties`, a list of property names or ids. Notion then returns only those properties.
 
 ```jsonc
 { "operation": "set_page_property", "payload": { "page_id": "<page-id>", "name": "Status", "value": "Done", "verbose": true, "filter_properties": ["Status", "Due Date"] } }

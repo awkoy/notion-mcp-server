@@ -2,6 +2,7 @@ import type { ZodType } from "zod";
 
 export type OperationName =
   | "create_page"
+  | "update_page"
   | "set_page_title"
   | "set_page_property"
   | "set_page_properties"
