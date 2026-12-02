@@ -140,7 +140,15 @@ On Windows, `bws run` uses Windows PowerShell 5.1 by default; add `--shell pwsh`
 
 `--no-inherit-env` prevents fallback to a stale inherited `NOTION_TOKEN`; independently, `bws run` removes `BWS_ACCESS_TOKEN` from the child's environment. BWS injects all secrets in its project, so exclude duplicate secret names, executable-control variables such as PATH or NODE_OPTIONS, and unrelated secrets. Disable secret-dumping logs and trust the launcher and executable.
 
-This example starts stdio and does **not** automatically preserve parent-environment restrictions such as `NOTION_READ_ONLY`, operation allow/block lists or upload-root limits. Carry those settings into the trusted launch configuration before replacing a restricted launcher. Do not use this example to expose HTTP.
+This example starts stdio. **`--no-inherit-env` removes all parent variables, including the MCP client's `env` block:** it does *not* carry `NOTION_READ_ONLY`, `NOTION_ALLOWED_OPERATIONS`, `NOTION_BLOCKED_OPERATIONS` or `NOTION_UPLOAD_ROOT` through to the server. Merely setting these beside the client `bws` command can silently turn a restricted server into a read-write server.
+
+Put restrictions **inside the command that BWS launches**, or store the exact restriction values as additional, reviewed entries in the same tightly scoped BWS project. For example, on POSIX shells:
+
+```sh
+bws run --project-id YOUR_PROJECT_UUID --no-inherit-env -- 'NOTION_READ_ONLY=true notion-mcp-server --require-token'
+```
+
+For PowerShell 7, use `--shell pwsh` and set `$env:NOTION_READ_ONLY = "true"` in the quoted *child shell* command before invoking `notion-mcp-server --require-token`; verify the resulting operation-access line. Apply the same rule to operation allow/block lists and upload-root restrictions. The client example intentionally has no `env` block; deliver `BWS_ACCESS_TOKEN` to the `bws` process through a restricted wrapper reading the OS keychain or the MCP client's supported secret storage, not a globally exported machine credential. Do not expose HTTP unless separately authorized and access-controlled.
 
 If BWS retrieval fails, stop; never fall back to launching outside BWS. `--require-token` rejects missing or blank `NOTION_TOKEN` before starting a transport and rejects extra CLI arguments, but does not verify token validity. Rotate the secret in Bitwarden and restart to pick up its value. Existing launches without `--require-token` are unchanged.
 
