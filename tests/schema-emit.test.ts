@@ -114,8 +114,8 @@ describe("tabs and modern layout block schemas", () => {
       type: "column_list",
       column_list: {
         children: [
-          { type: "column", column: { width_ratio: 0.3, children: [] } },
-          { type: "column", column: { width_ratio: 0.7, children: [] } },
+          { type: "column", column: { width_ratio: 0.3, children: [{ type: "equation", equation: { expression: "x^2" } }] } },
+          { type: "column", column: { width_ratio: 0.7, children: [{ type: "divider", divider: {} }] } },
         ],
       },
     };
@@ -167,6 +167,62 @@ describe("tabs and modern layout block schemas", () => {
         embed: { type: "file_upload", file_upload: { id: "fu-123" } },
       }).success
     ).toBe(true);
+  });
+});
+
+describe("active block input validation", () => {
+  it("rejects malformed modern native types on the actual BLOCK_INPUT_SCHEMA", () => {
+    for (const block of [
+      { type: "tab", tab: { children: [] } },
+      { type: "column_list", column_list: { children: [
+        { type: "column", column: { children: [] } },
+        { type: "column", column: { children: [{ type: "divider", divider: {} }] } },
+      ] } },
+      { type: "embed", embed: { url: "javascript:alert(1)" } },
+      { type: "synced_block", synced_block: {
+        synced_from: { block_id: "b-1" },
+        children: [{ type: "divider", divider: {} }],
+      } },
+    ]) {
+      expect(BLOCK_INPUT_SCHEMA.safeParse(block).success).toBe(false);
+    }
+  });
+
+  it("preserves older and future Notion block types without a closed union", () => {
+    for (const block of [
+      { type: "table", table: { table_width: 2, children: [] } },
+      { type: "bookmark", bookmark: { url: "https://example.org" } },
+      { type: "video", video: { type: "external", external: { url: "https://example.org/a.mp4" } } },
+      { type: "future_native", future_native: { feature: true } },
+    ]) expect(BLOCK_INPUT_SCHEMA.safeParse(block).success).toBe(true);
+  });
+
+  it("permits file_upload icons on callout blocks", () => {
+    const parsed = TEXT_BLOCK_REQUEST_SCHEMA.safeParse({
+      type: "callout",
+      callout: { rich_text: [],
+        icon: { type: "file_upload", file_upload: { id: "fu-icon-1" } } },
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("rejects deep native containers the writer cannot initialize", () => {
+    const nested = {
+      type: "tab", tab: { children: [
+        { type: "paragraph", paragraph: { rich_text: [], children: [
+          { type: "column_list", column_list: { children: [
+            { type: "column", column: { children: [
+              { type: "equation", equation: { expression: "x^2" } },
+            ] } },
+            { type: "column", column: { children: [
+              { type: "divider", divider: {} },
+            ] } },
+          ] } },
+        ] } },
+      ] },
+    };
+    const result = BLOCK_INPUT_SCHEMA.safeParse(nested);
+    expect(result.success).toBe(false);
   });
 });
 

@@ -102,10 +102,12 @@ export const QUOTE_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
 export const CALLOUT_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("callout").describe("Callout block type"),
   callout: TEXT_BLOCK_BASE_REQUEST_SCHEMA.extend({
-    icon: ICON_SCHEMA.refine(
-      (ic) => (ic as { type?: string }).type !== "file_upload",
-      { message: "Callout blocks do not support file_upload icons; use emoji, custom_emoji, icon, or external." }
-    ).optional().describe("Icon for the callout"),
+    // The current upstream ICON_SCHEMA supports emoji only; accept native
+    // file_upload for callouts too. A subsequent icon-schema PR expands this.
+    icon: z.union([
+      ICON_SCHEMA,
+      z.object({ type: z.literal("file_upload"), file_upload: z.object({ id: notionId() }) }),
+    ]).optional().describe("Callout icon: emoji or file_upload (additional icon types follow the shared icon schema)."),
     children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).optional(),
   }).describe("Callout block content"),
 });
@@ -187,7 +189,7 @@ export const COLUMN_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("column").describe("Column block inside a column_list container"),
   column: z.object({
     width_ratio: z.number().gt(0).lt(1).optional().describe("Column width ratio (0 < width_ratio < 1)."),
-    children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).describe("Blocks placed inside this column."),
+    children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).min(1).max(100).describe("At least one block per column, per Notion API."),
   }),
 });
 
@@ -285,6 +287,79 @@ export const BLOCK_INPUT_SCHEMA = z
       const type = (issue.input as { type?: string })?.type;
       return `Block has no "${type}" body. A block is { "type": "${type}", "${type}": { ... } }.`;
     },
+  })
+  .superRefine((block, ctx) => {
+    // Keep forward-compatible structural validation for the full Notion block
+    // surface (tables, bookmarks, videos and future types). Validate only
+    // modern native shapes whose typed schemas this PR actually introduces.
+    const typed: Record<string, { safeParse: (v: unknown) => z.ZodSafeParseResult<unknown> }> = {
+      tab: TAB_BLOCK_REQUEST_SCHEMA,
+      column_list: COLUMN_LIST_BLOCK_REQUEST_SCHEMA,
+      column: COLUMN_BLOCK_REQUEST_SCHEMA,
+      synced_block: SYNCED_BLOCK_REQUEST_SCHEMA,
+      embed: EMBED_BLOCK_REQUEST_SCHEMA,
+      equation: EQUATION_BLOCK_REQUEST_SCHEMA,
+    };
+    const schema = typed[block.type];
+    if (!schema) return;
+    // A cyclic or excessively deep native tree must fail before z.lazy
+    // recursively parses it. Ordinary existing block types are unchanged.
+    const stack: Array<{ value: unknown; depth: number }> = [
+      { value: block, depth: 0 },
+    ];
+    const seen = new WeakSet<object>();
+    while (stack.length) {
+      const { value, depth } = stack.pop()!;
+      if (!value || typeof value !== "object") continue;
+      if (seen.has(value)) {
+        ctx.addIssue({ code: "custom", message: "Cyclic native block children are unsupported." });
+        return;
+      }
+      seen.add(value);
+      if (depth > 12) {
+        ctx.addIssue({ code: "custom", message: "Native block nesting exceeds the 12-level validation bound." });
+        return;
+      }
+      const type = (value as { type?: unknown }).type;
+      const body = typeof type === "string"
+        ? (value as Record<string, unknown>)[type] : undefined;
+      if (!body || typeof body !== "object") continue;
+      const children = (body as { children?: unknown }).children;
+      if (!Array.isArray(children)) continue;
+      if (children.length > 100) {
+        ctx.addIssue({ code: "custom", message: "Native container children exceed 100 blocks." });
+        return;
+      }
+      for (const child of children) stack.push({ value: child, depth: depth + 1 });
+    }
+    // The current writer cannot defer a required tab/column-list child when
+    // it has grandchildren with deeper children: it would send an empty
+    // native container on the first request. Refuse before any API mutation.
+    if (block.type === "tab" || block.type === "column_list") {
+      const direct = (block[block.type] as { children?: unknown }).children;
+      if (Array.isArray(direct) && direct.some((child) => {
+        const body = child?.[child?.type];
+        return Array.isArray(body?.children) && body.children.some((grandchild: unknown) => {
+          if (!grandchild || typeof grandchild !== "object") return false;
+          const g = grandchild as Record<string, any>;
+          return typeof g.type === "string" && Array.isArray(g[g.type]?.children) &&
+            g[g.type].children.length > 0;
+        });
+      })) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Nested native tab/column-list requires more levels than one write can initialize; split into shallower operations.",
+        });
+        return;
+      }
+    }
+    const parsed = schema.safeParse(block);
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        ctx.addIssue({ code: "custom", path: issue.path,
+          message: issue.message });
+      }
+    }
   })
   .describe(
     'A Notion block: { "type": "<name>", "<name>": { ... } }. Prefer `markdown` for prose.'

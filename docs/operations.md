@@ -97,7 +97,12 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
-// native tab container & asymmetric columns with append_blocks
+// native tab and asymmetric columns with append_blocks
+// Keep them as shallow sibling containers: the writer must initialize native
+// tab and column-list children in its first request. It rejects structures
+// whose mandatory children would be deferred by deeper nested descendants.
+// Embed URL validation accepts http/https and rejects unsupported schemes;
+// this is NOT a host-allowlist or a guarantee of trusted page content.
 {
   "operation": "append_blocks",
   "payload": {
@@ -112,18 +117,23 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
               "paragraph": {
                 "rich_text": [{ "type": "text", "text": { "content": "Overview" } }],
                 "children": [
-                  {
-                    "type": "column_list",
-                    "column_list": {
-                      "children": [
-                        { "type": "column", "column": { "width_ratio": 0.35, "children": [{ "type": "equation", "equation": { "expression": "a^2 + b^2 = c^2" } }] } },
-                        { "type": "column", "column": { "width_ratio": 0.65, "children": [{ "type": "synced_block", "synced_block": { "synced_from": null, "children": [] } }] } }
-                      ]
-                    }
-                  }
+                  { "type": "equation", "equation": { "expression": "a^2 + b^2 = c^2" } }
                 ]
               }
             }
+          ]
+        }
+      },
+      {
+        "type": "column_list",
+        "column_list": {
+          "children": [
+            { "type": "column", "column": { "width_ratio": 0.35, "children": [
+              { "type": "equation", "equation": { "expression": "a^2 + b^2 = c^2" } }
+            ] } },
+            { "type": "column", "column": { "width_ratio": 0.65, "children": [
+              { "type": "synced_block", "synced_block": { "synced_from": null, "children": [] } }
+            ] } }
           ]
         }
       }
