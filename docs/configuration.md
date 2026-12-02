@@ -119,6 +119,41 @@ Both resolvers re-read the object through the Notion API, so a ref stays valid a
 
 `HTTPS_PROXY` / `HTTP_PROXY` (lowercase also accepted) route all outbound traffic through an HTTP(S) proxy: Notion API calls, the downloads in `get_image`, and `upload_file`'s `url` source. For the `url` source the private-address check runs on the server's own DNS answer, since the proxy opens the connection. So the server must be able to resolve names itself; on a network where only the proxy can, set `NOTION_UPLOAD_ALLOW_PRIVATE_URLS=true` to skip the check, or URL uploads fail with `fetch_failed`.
 
+## Bitwarden Secrets Manager (optional)
+
+The server reads `NOTION_TOKEN` from its environment. [Bitwarden Secrets Manager](https://bitwarden.com/help/secrets-manager-cli/) can inject it at startup without a vault SDK or a secret in the MCP client configuration. Create a dedicated project containing only `NOTION_TOKEN` and grant its machine account access to that project only. Supply `BWS_ACCESS_TOKEN` through a trusted launcher, never in command arguments, source files, client JSON or logs.
+
+Install and verify `bws` and the server, then launch the fixed command with your project UUID:
+
+```sh
+bws run --project-id YOUR_PROJECT_UUID --no-inherit-env -- 'notion-mcp-server --require-token'
+```
+
+On Windows, `bws run` uses Windows PowerShell 5.1 by default; add `--shell pwsh` for PowerShell 7. An MCP client can use:
+
+```json
+{
+  "command": "bws",
+  "args": ["run", "--project-id", "YOUR_PROJECT_UUID", "--no-inherit-env", "--", "notion-mcp-server --require-token"]
+}
+```
+
+`--no-inherit-env` prevents fallback to a stale inherited `NOTION_TOKEN`; independently, `bws run` removes `BWS_ACCESS_TOKEN` from the child's environment. BWS injects all secrets in its project, so exclude duplicate secret names, executable-control variables such as PATH or NODE_OPTIONS, and unrelated secrets. Disable secret-dumping logs and trust the launcher and executable.
+
+This example starts stdio. **`--no-inherit-env` removes all parent variables, including the MCP client's `env` block:** it does *not* carry `NOTION_READ_ONLY`, `NOTION_ALLOWED_OPERATIONS`, `NOTION_BLOCKED_OPERATIONS` or `NOTION_UPLOAD_ROOT` through to the server. Merely setting these beside the client `bws` command can silently turn a restricted server into a read-write server.
+
+Put restrictions **inside the command that BWS launches**, or store the exact restriction values as additional, reviewed entries in the same tightly scoped BWS project. For example, on POSIX shells:
+
+```sh
+bws run --project-id YOUR_PROJECT_UUID --no-inherit-env -- 'NOTION_READ_ONLY=true notion-mcp-server --require-token'
+```
+
+**Windows launcher is not a validated copy/paste recipe.** Although the Bitwarden CLI documents `--shell pwsh`, the escaping across BWS, PowerShell and MCP-client JSON has not been acceptance-tested here. Do not adapt the unrestricted JSON example for a protected Windows deployment. Use an independently tested, trusted launch wrapper that sets `NOTION_READ_ONLY=true` (and each operation allow/block and upload-root setting) **inside the BWS-launched process**, then validate the actual child process access summary and enabled operation list. Verify that a deliberately unrelated parent-environment sentinel does not reach the child. A missing restriction is a launch failure, not an optional warning.
+
+The client JSON example does not define delivery of `BWS_ACCESS_TOKEN`: supported secret storage and OS credential-provider integration are specific to the launcher and are **not verified by this project**. Provision the BWS access token through a separately reviewed confidential startup mechanism, never an example plaintext argument or unreviewed machine-wide export. Do not expose HTTP unless separately authorized and access-controlled.
+
+If BWS retrieval fails, stop; never fall back to launching outside BWS. `--require-token` rejects missing or blank `NOTION_TOKEN` before starting a transport and rejects extra CLI arguments, but does not verify token validity. Rotate the secret in Bitwarden and restart to pick up its value. Existing launches without `--require-token` are unchanged.
+
 ## Logs
 
 Logs go to stderr and are also sent to the client as MCP `notifications/message` entries (logger `notion-mcp-server`). They show up in the client's own log view, such as VS Code's output channel, MCP Inspector or Claude Desktop's logs, where stderr is usually hidden.
