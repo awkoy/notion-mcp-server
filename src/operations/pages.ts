@@ -598,9 +598,12 @@ register({
     notifications, filter_properties, verbose,
   }) => {
     // Read modifiers and notification controls alone do not authorize an
-    // empty page PATCH. Require an actual property or presentation change.
-    if (properties === undefined && icon === undefined && cover === undefined &&
-        is_locked === undefined && template === undefined && erase_content === undefined) {
+    // empty page PATCH. Reject syntactic no-ops too (empty properties or
+    // erase_content:false), while preserving explicit clear/false values on
+    // other update fields that genuinely request a transition.
+    if (!(properties && Object.keys(properties).length > 0) &&
+        icon === undefined && cover === undefined && is_locked === undefined &&
+        template === undefined && erase_content !== true) {
       return { ok: false, error: {
         code: "no_updates",
         message: "update_page requires at least one page property or presentation change.",

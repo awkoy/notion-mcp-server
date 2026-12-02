@@ -55,7 +55,7 @@ How the question reaches the client depends on the protocol revision it speaks:
 - **2025-era clients** get an `elicitation/create` request.
 - **MCP 2026-07-28 clients** get an `input_required` result. The retry carries a sealed `requestState` that only matches the call it was minted for, so an answer can't be replayed onto a different call.
 
-An `update_data_source` call that sets a property to `null` is confirmed the same way, and the dialog names the properties it deletes. A schema update that deletes nothing doesn't prompt. An `upload_to_property` call with `replace: true` is confirmed the same way; one that appends doesn't prompt. `update_page` with `erase_content: true` also prompts (or is rejected when destructive operations are blocked); a page update without any actual change is rejected.
+An `update_data_source` call that sets a property to `null` is confirmed the same way, and the dialog names the properties it deletes. A schema update that deletes nothing doesn't prompt. An `upload_to_property` call with `replace: true` is confirmed the same way; one that appends doesn't prompt. `update_page` with `erase_content: true` also prompts (or is rejected when destructive operations are blocked); a request with no mutation fields, only empty `properties`, or only `erase_content:false` is rejected. Other supplied values may match the current page state; no automatic state comparison is claimed.
 
 What never prompts: restores (`restore_page`, and `delete_database` / `delete_data_source` with `in_trash: false`) and a `batch_mixed_blocks` call with no `delete` entry. A blocked operation is rejected with `operation_not_allowed` before anyone is asked.
 

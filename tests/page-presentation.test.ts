@@ -82,6 +82,18 @@ describe("native icons and page presentation parity", () => {
     expect(notionStub.pages.update).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { properties: {} },
+    { erase_content: false },
+    { properties: {}, erase_content: false },
+    { notifications: { mode: "silent" } },
+    { filter_properties: ["Status"] },
+  ])("rejects syntactic no-op page updates before PATCH: %j", async (fields) => {
+    const res = await dispatch("update_page", { page_id: "p-1", ...fields });
+    expect(res).toMatchObject({ ok: false, error: { code: "no_updates" } });
+    expect(notionStub.pages.update).not.toHaveBeenCalled();
+  });
+
   it("forwards erase_content:true through the native update-page request", async () => {
     notionStub.pages.update.mockResolvedValue({
       object: "page", id: "p-1", properties: {},
