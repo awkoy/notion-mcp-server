@@ -597,17 +597,48 @@ describe("create_page Markdown versioning", () => {
   });
 
   it.each([
-    { markdown: "", children: [] },
-    { markdown: "", children: [{ object: "block", type: "paragraph", paragraph: { rich_text: [] } }] },
-    { template: { type: "default" }, markdown: "" },
+    { markdown: "", children: [], markdown_version: "v2" },
+    { markdown: "", children: [{ object: "block", type: "paragraph", paragraph: { rich_text: [] } }], markdown_version: "v2" },
     { template: { type: "default" }, markdown: "", markdown_version: "v2" },
     { template: { type: "default" }, children: [] },
-  ])("rejects mutually exclusive present body fields before API calls: %j", async (body) => {
+  ])("rejects mutually exclusive body fields with explicit native version or children: %j", async (body) => {
     const res = await dispatch("create_page", {
       parent: { type: "page_id", page_id: "p-root" }, title: "Invalid body", ...body,
     });
     expect(res).toMatchObject({ ok: false });
     expect(notionStub.pages.create).not.toHaveBeenCalled();
+  });
+
+  it("preserves legacy children when markdown is an empty string and no version is selected", async () => {
+    notionStub.pages.create.mockResolvedValue({
+      id: "new-legacy", object: "page", properties: {},
+      parent: { type: "page_id", page_id: "p-root" },
+    });
+    const children = [{ object: "block", type: "paragraph", paragraph: { rich_text: [] } }];
+    const res = await dispatch("create_page", {
+      parent: { type: "page_id", page_id: "p-root" },
+      title: "Legacy", markdown: "", children,
+    });
+    expect(res).toMatchObject({ ok: true });
+    expect(notionStub.pages.create.mock.calls[0][0]).toMatchObject({ children });
+    expect(notionStub.pages.create.mock.calls[0][0]).not.toHaveProperty("markdown");
+    expect(notionStub.pages.create.mock.calls[0][0]).not.toHaveProperty("markdown_version");
+  });
+
+  it("preserves legacy template with an empty markdown placeholder", async () => {
+    notionStub.pages.create.mockResolvedValue({
+      id: "new-template", object: "page", properties: {},
+      parent: { type: "data_source_id", data_source_id: "ds-1" },
+    });
+    const res = await dispatch("create_page", {
+      parent: { type: "data_source_id", data_source_id: "ds-1" },
+      title: "Template", markdown: "", template: { type: "default" },
+    });
+    expect(res).toMatchObject({ ok: true });
+    expect(notionStub.pages.create.mock.calls[0][0]).toMatchObject({
+      template: { type: "default" },
+    });
+    expect(notionStub.pages.create.mock.calls[0][0]).not.toHaveProperty("markdown");
   });
 
   it("forwards explicit v1 Markdown natively, without local block conversion", async () => {

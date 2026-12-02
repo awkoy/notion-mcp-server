@@ -55,10 +55,14 @@ but can lose content behind inaccessible or truncated blocks.
 **Other v2 coverage:** When `create_page` receives `markdown_version:"v2"`
 with a `markdown` body, the original markdown is sent natively to Notion.
 With the version omitted, legacy local GFM-to-block conversion remains
-unchanged. `add_page_comment`, `add_discussion_comment` and `update_comment`
-also accept `markdown_version:"v2"` with a Markdown body. All version
-selectors are rejected if no markdown body is supplied. This is API
-compatibility, not Custom Agent or meeting-note integration.
+unchanged, including treating an empty `markdown: ""` as an absent body
+when `children` or `template` is supplied. For explicit native versions,
+`markdown` is required and may not be combined with either body option.
+`add_page_comment`, `add_discussion_comment` and `update_comment` also
+accept `markdown_version:"v2"` with Markdown text. Body requirements differ
+by operation: `get_page_markdown` accepts a version for reading; and
+`update_page_markdown` may use v2 `content_updates` without a Markdown body.
+This is API compatibility, not Custom Agent or meeting-note integration.
 
 **SDK compatibility:** `@notionhq/client` 5.32.0 adds typed anchored positions
 and fixes native Node 22 ESM imports. Keep the existing Node 22 interop bridge

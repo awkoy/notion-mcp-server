@@ -136,7 +136,7 @@ const CreatePageParams = z
       .describe(
         "Row properties by name. Under a data_source_id parent plain values are enough: { Status: 'Done', Due: '2026-01-01', Tags: ['a', 'b'], Done: true }."
       ),
-    markdown: z.string().optional().describe("Page body as markdown. When markdown_version is omitted, converted locally to blocks (legacy behavior); when specified, sent to Notion for native Markdown parsing."),
+    markdown: z.string().optional().describe("Page body as GitHub-flavored Markdown (GFM): headings, lists, checkboxes, tables, code. With omitted markdown_version it converts locally to blocks (legacy); with an explicit version it is sent natively to Notion."),
     markdown_version: z.enum(["v1", "v2"]).optional().describe("With markdown only: opt into native Notion Markdown v2 or explicitly use v1 without local GFM conversion."),
     children: z.array(BLOCK_INPUT_SCHEMA).optional().describe("Structured Notion blocks. Mutually exclusive with markdown."),
     template: z
@@ -153,13 +153,13 @@ const CreatePageParams = z
     filter_properties: FILTER_PROPERTIES,
     verbose: VERBOSE,
   })
-  .refine((v) => !(v.markdown !== undefined && v.children !== undefined), {
+  .refine((v) => !((v.markdown_version !== undefined ? v.markdown !== undefined : Boolean(v.markdown)) && v.children !== undefined), {
     message: "Pass either `markdown` or `children`, not both.",
   })
   .refine((v) => !(v.markdown_version && v.markdown === undefined), {
     message: "markdown_version requires a markdown body.",
   })
-  .refine((v) => !(v.template !== undefined && (v.markdown !== undefined || v.children !== undefined)), {
+  .refine((v) => !(v.template !== undefined && ((v.markdown_version !== undefined ? v.markdown !== undefined : Boolean(v.markdown)) || v.children !== undefined)), {
     message: "Pass either a `template` or body content (`markdown`/`children`), not both — the Notion API rejects children alongside a template.",
   })
   .refine((v) => !(v.template?.type === "template_id" && !v.template.template_id), {
@@ -249,7 +249,7 @@ register({
     // Omitted markdown_version preserves the existing block conversion behavior.
     const children = params.template || params.markdown_version !== undefined
       ? undefined
-      : params.markdown !== undefined
+      : params.markdown
         ? parseMarkdownToBlocks(params.markdown)
         : params.children;
 
