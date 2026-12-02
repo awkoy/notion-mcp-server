@@ -110,7 +110,7 @@ register({
   access: "write",
   domain: "databases",
   description:
-    "Create a new database, either from `properties` (a map of name → property-type definition) or from `database_type` (tasks, projects or skills) for Notion's canonical schema.",
+    "Create a new database, either from `properties` (a map of name → property-type definition) or from `database_type` (tasks, projects or skills) for Notion's canonical schema. Reciprocal relation properties can create a caller-named property in another existing data source: this operation requires authority to modify the target as well.",
   batchable: true,
   schema: CreateDatabaseParams,
   example: { database_type: "tasks", title: "Sprint tasks" },
