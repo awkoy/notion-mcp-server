@@ -165,11 +165,10 @@ const RELATION_CONFIG_INNER = z
       .enum(["single_property", "dual_property"])
       .optional()
       .describe("Relation directionality type."),
-    synced_property_name: z
-      .string()
-      .optional()
-      .describe("Synced property name"),
-    synced_property_id: z.string().optional().describe("Synced property ID"),
+    // Kept for explicit refusal instead of z.object silently dropping fields
+    // that Notion only accepts inside dual_property.
+    synced_property_name: z.string().optional().describe("Invalid here: use dual_property.synced_property_name."),
+    synced_property_id: z.string().optional().describe("Invalid here: use dual_property.synced_property_id."),
     single_property: z.record(z.string(), z.never()).optional().describe(
       "Single-direction relation marker `{}`."
     ),
@@ -182,6 +181,12 @@ const RELATION_CONFIG_INNER = z
       .describe("Reciprocal dual-property relation configuration."),
   })
   .superRefine((rel, ctx) => {
+    if (rel.synced_property_name !== undefined || rel.synced_property_id !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Synced property fields belong inside dual_property, not at relation top level.",
+      });
+    }
     if (rel.single_property !== undefined && rel.dual_property !== undefined) {
       ctx.addIssue({
         code: "custom",

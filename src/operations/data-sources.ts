@@ -153,7 +153,7 @@ register({
   name: "update_data_source",
   access: "write",
   domain: "data_sources",
-  description: "Update a data source's schema (properties, title, icon). For database-level metadata use update_database. To trash or restore a data source use delete_data_source.",
+  description: "Update a data source's schema (properties, title, icon). For database-level metadata use update_database. To trash or restore a data source use delete_data_source. Reciprocal relation creation can also modify a separate, existing target data source and requires permission to change it.",
   batchable: true,
   schema: UpdateDataSourceParams,
   // A null property deletes the column with its values on every page — the

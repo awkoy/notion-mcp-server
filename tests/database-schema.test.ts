@@ -29,6 +29,30 @@ describe("relation database property schema", () => {
     expect(relation.required).toContain("data_source_id");
   });
 
+  it.each(["synced_property_name", "synced_property_id"])(
+    "refuses unsupported top-level %s rather than silently making a one-way relation",
+    (key) => {
+      const result = RELATION_DB_PROPERTY_SCHEMA.safeParse({
+        type: "relation",
+        relation: { data_source_id: "ds-target", [key]: "Backlinks" },
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.some((i) => i.message.includes("inside dual_property"))).toBe(true);
+      }
+    }
+  );
+
+  it("rejects single_property combined with dual_property and accepts the omitted type default", () => {
+    expect(RELATION_DB_PROPERTY_SCHEMA.safeParse({
+      type: "relation",
+      relation: { data_source_id: "ds-target", type: "single_property", dual_property: {} },
+    }).success).toBe(false);
+    expect(RELATION_DB_PROPERTY_SCHEMA.parse({
+      type: "relation", relation: { data_source_id: "ds-target" },
+    }).relation).toEqual({ data_source_id: "ds-target", single_property: {} });
+  });
+
   it("accepts dual_property reciprocal relations and rejects conflicting markers", () => {
     const dual = {
       type: "relation" as const,
@@ -95,6 +119,28 @@ describe("rollup database property schema", () => {
         rollup: { relation_property_name: "Filings", function: "count" },
       }).success
     ).toBe(false);
+  });
+});
+
+describe("rollup mixed name and ID requests", () => {
+  it("accepts mixed relation and target selectors", () => {
+    const result = ROLLUP_DB_PROPERTY_SCHEMA.safeParse({
+      type: "rollup",
+      rollup: {
+        relation_property_id: "rel_1",
+        rollup_property_name: "Title",
+        function: "count",
+      },
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects a missing relation selector even if the target is present", () => {
+    const result = ROLLUP_DB_PROPERTY_SCHEMA.safeParse({
+      type: "rollup",
+      rollup: { rollup_property_id: "title_id", function: "count" },
+    });
+    expect(result.success).toBe(false);
   });
 });
 

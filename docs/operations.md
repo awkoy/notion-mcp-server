@@ -98,6 +98,10 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
 }
 
 // reciprocal dual_property relation + name-only rollup on update_data_source
+// The reciprocal property name/id must be inside dual_property, never at relation top level.
+// WARNING: dual_property may create a property in the separate target data source.
+// Authorize writes to both data sources; a databases-only/one-source allowlist does not
+// confine this side effect. Recheck the target's schema after the write.
 {
   "operation": "update_data_source",
   "payload": {
