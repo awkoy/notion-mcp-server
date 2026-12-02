@@ -191,6 +191,19 @@ async function runBatch(
   payload: BatchPayload
 ): Promise<BatchResult | OperationResult> {
   const atomic = payload.atomic === true;
+  // Linked-database view creation also appends a page block, but the API
+  // returns only a view/database identity, not the new block ID. Deleting the
+  // view on rollback does not undo that page mutation. Fail before any item
+  // executes rather than promising a partially atomic batch.
+  if (atomic && def.name === "create_view" && payload.items.some((item) =>
+    !!item && typeof item === "object" && !Array.isArray(item) &&
+    (item as Record<string, unknown>).create_database != null)) {
+    return { ok: false, error: {
+      code: "atomic_linked_database_unsupported",
+      message: "Atomic create_view batches cannot include create_database: the linked block has no verified rollback identity.",
+      fix: "Create the linked database separately, verify its page block identity, then batch independent view operations.",
+    } };
+  }
   const rawIdempotencyKey = payload.idempotency_key as unknown;
   // Clients that fill every optional field send null for "no key"; before
   // keys were validated, null meant exactly that.
