@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isFullDatabase } from "../utils/notion-sdk-runtime.js";
 import { getClient } from "../services/notion.js";
 import { register } from "./registry.js";
+import { isOperationAllowed } from "./access.js";
 import type { OperationResult } from "./types.js";
 import { tryHandler } from "../utils/handler.js";
 import { slimView, slimPage, truncatedRowWarnings } from "../utils/slim.js";
@@ -574,7 +575,7 @@ register({
   access: "write",
   domain: "views",
   description:
-    "Create a database view, or add a filtered widget to an existing Dashboard with view_id, data_source_id and optional placement. Honors 4-per-row/12-total limits.",
+    "Create a database view, or add a filtered widget to an existing Dashboard with view_id, data_source_id and optional placement. Honors 4-per-row/12-total limits. create_database adds a block to a page and requires append_blocks permission; atomic batches containing it are refused because the linked block cannot be reliably rolled back.",
   batchable: true,
   schema: CreateViewParams,
   example: {
@@ -605,6 +606,15 @@ register({
         fix: `Pass \`configuration\` with ${REQUIRES_CONFIG[type]}.`,
       } };
     }
+    // Creating a linked view appends a block to a page. The views allowlist
+    // alone must not grant page-content mutation rights.
+    if (create_database && !isOperationAllowed("append_blocks")) return {
+      ok: false, error: {
+        code: "operation_not_allowed",
+        message: "create_database on create_view adds a linked database block to a page and requires append_blocks permission.",
+        fix: "Enable append_blocks as well as create_view, or create a view in an existing database.",
+      },
+    };
     if (create_database && (database_id || view_id || !data_source_id)) {
       return { ok: false, error: {
         code: "invalid_linked_database_target",

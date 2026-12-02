@@ -98,6 +98,10 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
 }
 
 // create a native linked database block on a page pointing to an existing data source
+// Requires append_blocks permission as well as create_view; a views-only
+// allowlist must not grant page writes. Slim view results include parent.database_id
+// for follow-up views. Atomic batches with create_database are refused because
+// deleting a view cannot reliably undo the newly inserted linked block.
 {
   "operation": "create_view",
   "payload": {

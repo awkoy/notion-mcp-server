@@ -21,6 +21,7 @@ vi.mock("../src/services/notion.js", () => ({ getClient: async () => notionStub 
 
 import { initOperations } from "../src/operations/index.js";
 import { dispatch } from "../src/dispatch/index.js";
+import { configureOperationAccess } from "../src/operations/access.js";
 
 beforeAll(async () => {
   await initOperations();
@@ -348,6 +349,55 @@ describe("create_view", () => {
     expect(notionStub.dataSources.retrieve).toHaveBeenCalledWith({ data_source_id: "ds-1" });
   });
 
+  it("returns the database parent of a newly created linked view in slim mode", async () => {
+    notionStub.views.create.mockResolvedValue({
+      object: "view", id: "v-linked", name: "Linked", type: "table",
+      parent: { type: "database_id", database_id: "db-linked" },
+    });
+    const res = await dispatch("create_view", {
+      data_source_id: "ds-1", name: "Linked", type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" } },
+    });
+    expect(res).toMatchObject({
+      ok: true, data: { id: "v-linked",
+        parent: { type: "database_id", database_id: "db-linked" } },
+    });
+    expect(notionStub.views.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects linked database creation when only view operations are allowed", async () => {
+    const previousAllowed = process.env.NOTION_ALLOWED_OPERATIONS;
+    try {
+      process.env.NOTION_ALLOWED_OPERATIONS = "views";
+      configureOperationAccess();
+      const res = await dispatch("create_view", {
+        data_source_id: "ds-1", name: "Linked", type: "table",
+        create_database: { parent: { type: "page_id", page_id: "p-1" } },
+      });
+      expect(res).toMatchObject({ ok: false, error: { code: "operation_not_allowed" } });
+      expect(notionStub.views.create).not.toHaveBeenCalled();
+    } finally {
+      if (previousAllowed === undefined) delete process.env.NOTION_ALLOWED_OPERATIONS;
+      else process.env.NOTION_ALLOWED_OPERATIONS = previousAllowed;
+      configureOperationAccess();
+    }
+  });
+
+  it("refuses atomic batches containing linked databases before any writes", async () => {
+    const res = await dispatch("create_view", {
+      atomic: true,
+      items: [
+        { data_source_id: "ds-1", name: "Linked", type: "table",
+          create_database: { parent: { type: "page_id", page_id: "p-1" } } },
+        { data_source_id: "ds-1", name: "Other", type: "table" },
+      ],
+    });
+    expect(res).toMatchObject({
+      ok: false, error: { code: "atomic_linked_database_unsupported" },
+    });
+    expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+
   it("rejects a calendar view without required configuration", async () => {
     const res = (await dispatch("create_view", {
       data_source_id: "ds-1",
@@ -549,7 +599,10 @@ describe("linked databases, view positioning, and data source title visibility",
       database_id: "db-new",
       show_data_source_title: true,
     });
-    expect(updated).toMatchObject({ ok: true, data: { id: "db-new", show_data_source_title: true } });
+    // The provider default true is omitted from slim reads to avoid expanding
+    // unrelated database response shapes. Explicit false remains visible.
+    expect(updated).toMatchObject({ ok: true, data: { id: "db-new" } });
+    expect((updated as { data: Record<string, unknown> }).data).not.toHaveProperty("show_data_source_title");
     expect(notionStub.databases.update).toHaveBeenCalledWith(
       expect.objectContaining({ database_id: "db-new", show_data_source_title: true })
     );
