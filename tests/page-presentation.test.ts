@@ -15,7 +15,7 @@ vi.mock("../src/services/notion.js", () => ({
 
 import { initOperations } from "../src/operations/index.js";
 import { dispatch } from "../src/dispatch/index.js";
-import { CALLOUT_ICON_SCHEMA, ICON_SCHEMA } from "../src/schema/icon.js";
+import { ICON_SCHEMA } from "../src/schema/icon.js";
 
 beforeAll(async () => {
   await initOperations();
@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe("native icons and page presentation parity", () => {
-  it("accepts all 5 official icon types on ICON_SCHEMA and excludes file_upload on CALLOUT_ICON_SCHEMA", () => {
+  it("accepts all 5 official Notion icon types on ICON_SCHEMA", () => {
     const icons = [
       { type: "emoji", emoji: "⚖️" },
       { type: "custom_emoji", custom_emoji: { id: "emo-1", name: "scale" } },
@@ -42,8 +42,6 @@ describe("native icons and page presentation parity", () => {
     for (const ic of icons) {
       expect(ICON_SCHEMA.safeParse(ic).success).toBe(true);
     }
-    expect(CALLOUT_ICON_SCHEMA.safeParse({ type: "icon", icon: { name: "info", color: "purple" } }).success).toBe(true);
-    expect(CALLOUT_ICON_SCHEMA.safeParse({ type: "file_upload", file_upload: { id: "fu-icon-1" } }).success).toBe(false);
   });
 
   it("updates page icon, cover, lock state, and template via update_page", async () => {
@@ -76,6 +74,33 @@ describe("native icons and page presentation parity", () => {
         template: { type: "default", timezone: "America/Chicago" },
       })
     );
+  });
+
+  it("refuses an update_page request with no changes before PATCH", async () => {
+    const res = await dispatch("update_page", { page_id: "p-1" });
+    expect(res).toMatchObject({ ok: false, error: { code: "no_updates" } });
+    expect(notionStub.pages.update).not.toHaveBeenCalled();
+  });
+
+  it("forwards erase_content:true through the native update-page request", async () => {
+    notionStub.pages.update.mockResolvedValue({
+      object: "page", id: "p-1", properties: {},
+      parent: { type: "page_id", page_id: "p-root" },
+    });
+    const res = await dispatch("update_page", { page_id: "p-1", erase_content: true });
+    expect(res).toMatchObject({ ok: true });
+    expect(notionStub.pages.update.mock.calls[0][0]).toMatchObject({
+      page_id: "p-1", erase_content: true,
+    });
+  });
+
+  it.each([
+    { type: "icon", icon: { name: "gavel", color: "neon" } },
+    { type: "external", external: { url: "file:///etc/passwd" } },
+  ])("refuses unsupported icon input before issuing a request: %j", async (icon) => {
+    const res = await dispatch("update_page", { page_id: "p-1", icon });
+    expect(res).toMatchObject({ ok: false });
+    expect(notionStub.pages.update).not.toHaveBeenCalled();
   });
 
   it("blocks update_page erase_content=true when NOTION_BLOCKED_OPERATIONS includes destructive", async () => {

@@ -597,6 +597,16 @@ register({
     page_id, properties, icon, cover, is_locked, template, erase_content,
     notifications, filter_properties, verbose,
   }) => {
+    // Read modifiers and notification controls alone do not authorize an
+    // empty page PATCH. Require an actual property or presentation change.
+    if (properties === undefined && icon === undefined && cover === undefined &&
+        is_locked === undefined && template === undefined && erase_content === undefined) {
+      return { ok: false, error: {
+        code: "no_updates",
+        message: "update_page requires at least one page property or presentation change.",
+        fix: "Pass properties, icon, cover, is_locked, template or erase_content; use get_page to read without modifying.",
+      } };
+    }
     if (erase_content === true && destructiveGroupBlocked()) {
       return {
         ok: false,

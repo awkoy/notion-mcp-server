@@ -22,14 +22,14 @@ Rules:
 - One line on stderr at startup says what resolved. Check it first when the config doesn't behave:
 
 ```text
-Operation access: 23/51 enabled (allow=read; block=(none))
+Operation access: 23/52 enabled (allow=read; block=(none))
 ```
 
 ### Per-operation reference
 
 | Family | Read | Write |
 | --- | --- | --- |
-| `pages` | `search_pages` `get_page` `get_page_markdown` | `create_page` `set_page_title` `set_page_property` `set_page_properties` `update_page_markdown` `move_page` `restore_page` `archive_page`† `trash_page`† |
+| `pages` | `search_pages` `get_page` `get_page_markdown` | `create_page` `set_page_title` `set_page_property` `set_page_properties` `update_page` `update_page_markdown` `move_page` `restore_page` `archive_page`† `trash_page`† |
 | `blocks` | `get_block` `get_block_children` `query_meeting_notes` | `append_blocks` `update_block` `delete_block`† `batch_mixed_blocks`† |
 | `databases` | `query_database` | `create_database` `update_database` `delete_database`† |
 | `data_sources` | `list_data_sources` `get_data_source` `list_data_source_templates` | `update_data_source` `delete_data_source`† |
@@ -55,7 +55,7 @@ How the question reaches the client depends on the protocol revision it speaks:
 - **2025-era clients** get an `elicitation/create` request.
 - **MCP 2026-07-28 clients** get an `input_required` result. The retry carries a sealed `requestState` that only matches the call it was minted for, so an answer can't be replayed onto a different call.
 
-An `update_data_source` call that sets a property to `null` is confirmed the same way, and the dialog names the properties it deletes. A schema update that deletes nothing doesn't prompt. An `upload_to_property` call with `replace: true` is confirmed the same way; one that appends doesn't prompt.
+An `update_data_source` call that sets a property to `null` is confirmed the same way, and the dialog names the properties it deletes. A schema update that deletes nothing doesn't prompt. An `upload_to_property` call with `replace: true` is confirmed the same way; one that appends doesn't prompt. `update_page` with `erase_content: true` also prompts (or is rejected when destructive operations are blocked); a page update without any actual change is rejected.
 
 What never prompts: restores (`restore_page`, and `delete_database` / `delete_data_source` with `in_trash: false`) and a `batch_mixed_blocks` call with no `delete` entry. A blocked operation is rejected with `operation_not_allowed` before anyone is asked.
 

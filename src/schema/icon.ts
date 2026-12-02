@@ -65,12 +65,3 @@ export const ICON_SCHEMA = z
     FILE_UPLOAD_ICON_SCHEMA,
   ])
   .describe("Notion icon object: emoji, custom_emoji, native icon, external URL, or file_upload.");
-
-export const CALLOUT_ICON_SCHEMA = z
-  .discriminatedUnion("type", [
-    EMOJI_ICON_SCHEMA,
-    CUSTOM_EMOJI_ICON_SCHEMA,
-    NOTION_ICON_OBJECT_SCHEMA,
-    EXTERNAL_ICON_SCHEMA,
-  ])
-  .describe("Callout icon object: emoji, custom_emoji, native icon, or external URL (file_upload excluded).");
