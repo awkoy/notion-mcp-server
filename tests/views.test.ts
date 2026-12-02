@@ -21,6 +21,7 @@ vi.mock("../src/services/notion.js", () => ({ getClient: async () => notionStub 
 
 import { initOperations } from "../src/operations/index.js";
 import { dispatch } from "../src/dispatch/index.js";
+import { APIResponseError } from "../src/utils/notion-sdk-runtime.js";
 
 beforeAll(async () => {
   await initOperations();
@@ -757,5 +758,239 @@ describe("delete_view", () => {
     expect(res.ok).toBe(true);
     expect(res.data).toMatchObject({ id: "v-1", deleted: true });
     expect(calls[0]).toMatchObject({ method: "views.delete", args: { view_id: "v-1" } });
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────
+// typed view and advanced chart configuration
+// ────────────────────────────────────────────────────────────────────────
+
+describe("typed view and advanced chart configuration", () => {
+  it("accepts rich chart configuration with stacked series, reference lines, axes, and donut/number configs", async () => {
+    notionStub.views.create.mockImplementation(async (args) => {
+      calls.push({ method: "views.create", args });
+      return { object: "view", id: "v-chart", name: "Filings Chart", type: "chart" };
+    });
+
+    const config = {
+      type: "chart" as const,
+      chart_type: "column" as const,
+      x_axis: {
+        type: "select" as const,
+        property_id: "prop_category",
+        sort: { type: "ascending" as const },
+        hide_empty_groups: true,
+      },
+      y_axis: { aggregator: "sum" as const, property_id: "prop_amount" },
+      stack_by: {
+        type: "status" as const,
+        property_id: "prop_status",
+        group_by: "group" as const,
+        sort: { type: "manual" as const },
+      },
+      group_style: "percent" as const,
+      cumulative: true,
+      axis_labels: "both" as const,
+      grid_lines: "horizontal" as const,
+      show_data_labels: true,
+      legend_position: "bottom" as const,
+      color_theme: "colorful" as const,
+      y_axis_min: 0,
+      y_axis_max: 100,
+      reference_lines: [
+        { value: 80, label: "Target Threshold", color: "green" as const, dash_style: "dash" as const },
+      ],
+    };
+
+    const res = await dispatch("create_view", {
+      database_id: "db-1",
+      data_source_id: "ds-1",
+      name: "Filings Chart",
+      type: "chart",
+      configuration: config,
+    });
+    expect(res).toMatchObject({ ok: true, data: { id: "v-chart", type: "chart" } });
+    expect(calls[0].args).toMatchObject({ configuration: config });
+  });
+
+  it("rejects mismatched configuration.type and invalid y_axis ranges", async () => {
+    const mismatch = await dispatch("create_view", {
+      database_id: "db-1",
+      data_source_id: "ds-1",
+      name: "Bad",
+      type: "table",
+      configuration: { type: "board", group_by: { type: "select", property_id: "s", sort: { type: "manual" } } },
+    });
+    expect(mismatch).toMatchObject({ ok: false, error: { code: "configuration_type_mismatch" } });
+
+    const invertedRange = await dispatch("create_view", {
+      database_id: "db-1",
+      data_source_id: "ds-1",
+      name: "Inverted",
+      type: "chart",
+      configuration: {
+        type: "chart",
+        chart_type: "line",
+        smooth_line: true,
+        hide_line_fill_area: true,
+        y_axis_min: 50,
+        y_axis_max: 10,
+      },
+    });
+    expect(invertedRange).toMatchObject({ ok: false });
+
+    expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+
+  it("accepts results-mode donuts without inventing an aggregation requirement", async () => {
+    notionStub.views.create.mockResolvedValue({
+      object: "view", id: "v-results", name: "Results", type: "chart",
+    });
+    const config = {
+      type: "chart", chart_type: "donut",
+      x_axis_property_id: "prop-x", y_axis_property_id: "prop-y",
+      colour_theme: "blue",
+      reference_lines: [{ value: 10, label: "Target", color: "green", dash_style: "dash",
+        provider_extension: "keep" }],
+    };
+    const result = await dispatch("create_view", {
+      database_id: "db-1", data_source_id: "ds-1",
+      name: "Results", type: "chart", configuration: config,
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(notionStub.views.create.mock.calls[0][0]).toMatchObject({
+      configuration: config,
+    });
+  });
+
+  it("preserves Notion object-not-found errors on configuration preflight reads", async () => {
+    notionStub.views.retrieve.mockRejectedValue(
+      Object.assign(Object.create(APIResponseError.prototype), {
+        code: "object_not_found", status: 404, message: "View not found",
+      })
+    );
+    const result = await dispatch("update_view", {
+      view_id: "missing-view",
+      configuration: { type: "chart", chart_type: "donut",
+        y_axis: { aggregator: "count" } },
+    });
+    expect(result).toMatchObject({ ok: false, error: { code: "object_not_found" } });
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "", " ", 42])(
+    "fails closed on a successfully retrieved view with unusable type %s",
+    async (type) => {
+      notionStub.views.retrieve.mockResolvedValue({
+        object: "view", id: "v-malformed", name: "Unknown",
+        ...(type === undefined ? {} : { type }),
+      });
+      const result = await dispatch("update_view", {
+        view_id: "v-malformed",
+        configuration: {
+          type: "chart", chart_type: "donut",
+          value: { aggregator: "count" },
+        },
+      });
+      expect(result).toMatchObject({
+        ok: false, error: { code: "view_type_unverified" },
+      });
+      expect(notionStub.views.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rejects simultaneous configuration replacement and clearing before mutation", async () => {
+    const result = await dispatch("update_view", {
+      view_id: "v-chart",
+      configuration: {
+        type: "chart", chart_type: "donut",
+        value: { aggregator: "count" },
+      },
+      clear: ["configuration"],
+    });
+    expect(result).toMatchObject({
+      ok: false, error: { code: "configuration_clear_conflict" },
+    });
+    expect(notionStub.views.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects a valid chart configuration for an existing table view before mutation", async () => {
+    notionStub.views.retrieve.mockResolvedValue({
+      object: "view", id: "v-table", name: "Rows", type: "table",
+    });
+    const result = await dispatch("update_view", {
+      view_id: "v-table",
+      configuration: {
+        type: "chart", chart_type: "donut",
+        value: { aggregator: "count" },
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false, error: { code: "configuration_type_mismatch" },
+    });
+    expect(notionStub.views.retrieve).toHaveBeenCalledWith({ view_id: "v-table" });
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+
+  it("fails closed without mutation when the existing view lookup fails", async () => {
+    notionStub.views.retrieve.mockRejectedValue(new Error("Notion read unavailable"));
+    const result = await dispatch("update_view", {
+      view_id: "v-unknown",
+      configuration: {
+        type: "chart", chart_type: "donut",
+        value: { aggregator: "count" },
+      },
+    });
+    expect(result).toMatchObject({
+      ok: false, error: { code: "internal_error" },
+    });
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+
+  it("does not require a type readback when clearing configuration or renaming only", async () => {
+    notionStub.views.retrieve.mockRejectedValue(new Error("Read should not be called"));
+    notionStub.views.update.mockResolvedValue({
+      object: "view", id: "v-table", name: "Renamed", type: "table",
+    });
+    const cleared = await dispatch("update_view", {
+      view_id: "v-table",
+      clear: ["configuration"],
+    });
+    expect(cleared).toMatchObject({ ok: true });
+    expect(notionStub.views.update).toHaveBeenCalledWith({
+      view_id: "v-table", configuration: null,
+    });
+    const renamed = await dispatch("update_view", {
+      view_id: "v-table", name: "Renamed",
+    });
+    expect(renamed).toMatchObject({ ok: true });
+    expect(notionStub.views.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.views.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("validates typed configuration updates on update_view", async () => {
+    notionStub.views.retrieve.mockResolvedValue({
+      object: "view", id: "v-donut", name: "Mix", type: "chart",
+    });
+    notionStub.views.update.mockImplementation(async (args) => {
+      calls.push({ method: "views.update", args });
+      return { object: "view", id: "v-donut", name: "Mix", type: "chart" };
+    });
+    const res = await dispatch("update_view", {
+      view_id: "v-donut",
+      configuration: {
+        type: "chart",
+        chart_type: "donut",
+        value: { aggregator: "count" },
+        donut_labels: "name_and_value",
+        color_theme: "blue",
+      },
+    });
+    expect(res).toMatchObject({ ok: true });
+    expect(calls[0].args).toMatchObject({
+      view_id: "v-donut",
+      configuration: { type: "chart", chart_type: "donut", donut_labels: "name_and_value" },
+    });
   });
 });
