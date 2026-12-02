@@ -196,37 +196,144 @@ async function resolveViewFilterProperties(
   }
 }
 
-// Notion often returns property IDs, not property names, in saved view filters.
-// Data source property IDs may themselves be percent-encoded in API responses.
-// Canonicalize both filters against the same source schema before declaring an
-// exact match, otherwise a safe rerun can spuriously conflict with its own view.
-function canonicalViewFilter(
-  filter: unknown,
+// Notion often returns property IDs, not property names, in saved view filters,
+// sorts, and view configurations. Data source property IDs may themselves be
+// percent-encoded in API responses. Canonicalize property selectors against the
+// same source schema before declaring an exact match, otherwise a safe rerun can
+// spuriously conflict or miss configuration/sort drift.
+function buildPropertyAliasMap(
   properties: Record<string, { id?: string }> = {}
-): string {
+): { aliases: Map<string, string>; ambiguous: string[] } {
   const decodeId = (value: string): string => {
     try { return decodeURIComponent(value); } catch { return value; }
   };
   const aliases = new Map<string, string>();
+  const owners = new Map<string, string>();
+  const ambiguous = new Set<string>();
   for (const [name, config] of Object.entries(properties)) {
-    const id = decodeId(config.id ?? name);
-    aliases.set(name, id);
-    if (config.id) aliases.set(config.id, id);
-    aliases.set(id, id);
+    const rawId = typeof config.id === "string" && config.id.length > 0 ? config.id : name;
+    const id = decodeId(rawId);
+    for (const alias of new Set([name, rawId, id])) {
+      if (owners.has(alias) && owners.get(alias) !== name) {
+        ambiguous.add(alias);
+      } else {
+        owners.set(alias, name);
+        aliases.set(alias, id);
+      }
+    }
   }
-  const normalize = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(normalize);
-    if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+  return { aliases, ambiguous: [...ambiguous].sort() };
+}
+
+const VIEW_CONFIG_PROPERTY_KEYS = new Set([
+  "property",
+  "property_id",
+  "date_property_id",
+  "end_date_property_id",
+  "map_by",
+  "x_axis_property_id",
+  "y_axis_property_id",
+  "toggle_column_id",
+]);
+
+const RESPONSE_ONLY_CONFIG_KEYS = new Set([
+  "property_name",
+  "date_property_name",
+  "end_date_property_name",
+  "map_by_property_name",
+]);
+
+function normalizePropertySelectors(
+  value: unknown,
+  aliases: Map<string, string>,
+  keys: ReadonlySet<string>,
+  options?: { stripResponseOnly?: boolean; stripReferenceLineIds?: boolean }
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => normalizePropertySelectors(item, aliases, keys, options));
+  }
+  if (!value || typeof value !== "object") return value;
+  const entries: Array<[string, unknown]> = [];
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (options?.stripResponseOnly && RESPONSE_ONLY_CONFIG_KEYS.has(key)) continue;
+    if (key === "reference_lines" && Array.isArray(item) && options?.stripReferenceLineIds) {
+      entries.push([
         key,
-        key === "property" && typeof item === "string"
-          ? (aliases.get(item) ?? item)
-          : normalize(item),
-      ])
-    );
-  };
-  return stableStringify(normalize(filter ?? null));
+        item.map((line) => {
+          if (!line || typeof line !== "object" || Array.isArray(line)) return line;
+          const { id: _dropId, ...rest } = line as Record<string, unknown>;
+          void _dropId;
+          return rest;
+        }),
+      ]);
+      continue;
+    }
+    entries.push([
+      key,
+      keys.has(key) && typeof item === "string"
+        ? (aliases.get(item) ?? item)
+        : normalizePropertySelectors(item, aliases, keys, options),
+    ]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function canonicalViewFilter(
+  filter: unknown,
+  aliases: Map<string, string>
+): string {
+  return stableStringify(normalizePropertySelectors(filter ?? null, aliases, new Set(["property"])));
+}
+
+function canonicalViewSorts(
+  sorts: unknown,
+  aliases: Map<string, string>
+): string {
+  if (sorts == null || (Array.isArray(sorts) && sorts.length === 0)) return stableStringify(null);
+  // An unexpected non-array response is unverified, not an empty sort list.
+  // Preserve its shape so an explicit caller sort cannot falsely match it.
+  if (!Array.isArray(sorts)) return stableStringify(sorts);
+  // Notion accepts timestamp sorts but does not persist them on the view.
+  // Treat them as ephemeral rather than reporting false drift on rerun.
+  const persistentSorts = sorts.filter((sort) =>
+    !sort || typeof sort !== "object" || Array.isArray(sort) ||
+    !("timestamp" in sort));
+  if (persistentSorts.length === 0) return stableStringify(null);
+  return stableStringify(normalizePropertySelectors(persistentSorts, aliases, new Set(["property"])));
+}
+
+function normalizedViewConfiguration(configuration: unknown, aliases: Map<string, string>): unknown {
+  return normalizePropertySelectors(configuration ?? null, aliases, VIEW_CONFIG_PROPERTY_KEYS, {
+    stripResponseOnly: true,
+    stripReferenceLineIds: true,
+  });
+}
+
+// Saved views may include provider defaults and metadata not supplied by the
+// caller. Compare requested keys only, at every nested object level. Missing
+// requested fields and changed requested values still fail closed.
+function projectRequestedShape(saved: unknown, requested: unknown): unknown {
+  if (Array.isArray(requested)) {
+    if (!Array.isArray(saved)) return saved;
+    return saved.map((item, i) => i < requested.length
+      ? projectRequestedShape(item, requested[i]) : item);
+  }
+  if (requested !== null && typeof requested === "object" && !Array.isArray(requested)) {
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return saved;
+    return Object.fromEntries(Object.keys(requested).map((key) => [
+      key, projectRequestedShape((saved as Record<string, unknown>)[key],
+        (requested as Record<string, unknown>)[key]),
+    ]));
+  }
+  return saved;
+}
+
+function viewConfigurationMatches(saved: unknown, requested: unknown,
+  aliases: Map<string, string>): boolean {
+  const normalizedRequested = normalizedViewConfiguration(requested, aliases);
+  const normalizedSaved = normalizedViewConfiguration(saved, aliases);
+  return stableStringify(projectRequestedShape(normalizedSaved, normalizedRequested)) ===
+    stableStringify(normalizedRequested);
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -775,13 +882,13 @@ register({
     );
     const fullViews = existingViews as Array<{
       id: string; name?: string; type?: string; data_source_id?: string;
-      filter?: unknown; dashboard_view_id?: string;
+      filter?: unknown; sorts?: unknown; configuration?: unknown; dashboard_view_id?: string;
     }>;
     const sameName = fullViews.filter((item) => item.name === name);
     const conflictError: OpError = {
       code: "dashboard_widget_conflict",
-      message: `Widget "${name}" exists with different source, type or filter (or is duplicated).`,
-      fix: "Inspect the existing widget and reconcile the intended source/filter before creating.",
+      message: `Widget "${name}" exists with different source, type, filter, sorts or configuration (or is duplicated).`,
+      fix: "Inspect the existing widget and reconcile the intended source, filter, sorts or configuration before creating.",
     };
     // Reject objective source/type conflicts and duplicates *before* asking
     // for a schema. Never interpret a foreign source's filter with ours.
@@ -794,15 +901,16 @@ register({
     const pendingId = pendingDashboardWidgetIds.get(pendingKey);
     const pendingError: OpError | undefined = pendingId ? {
       code: "dashboard_widget_verification_pending",
-      message: `Widget "${name}" was created as ${pendingId}, but membership is not yet verifiable.`,
+      message: `Widget "${name}" was created as ${pendingId}, but its identity, membership or saved settings are not yet verifiable.`,
       fix: "Inspect the Dashboard and created widget before attempting another creation.",
     } : undefined;
     // If the last create has not appeared in Dashboard membership yet, do not
     // issue a schema request or another create; preserve the uncertainty HOLD.
-    if (pendingError && sameName.length === 0) return { ok: false, error: pendingError };
+    if (pendingError && (sameName.length === 0 || sameName[0].id !== pendingId))
+      return { ok: false, error: pendingError };
 
     const needsPropertyMapping = sameName.length === 1 &&
-      (filter != null || sameName[0].filter != null);
+      (filter != null || sameName[0].filter != null || sorts !== undefined || configuration !== undefined);
     const propertyResult = (where !== undefined || needsPropertyMapping)
       ? await resolveViewFilterProperties(notion, data_source_id)
       : { ok: true as const, properties: {} as ViewFilterProperties };
@@ -810,13 +918,32 @@ register({
     const properties = propertyResult.properties;
     const compiled = compileViewFilter(where, filter, properties);
     if (!compiled.ok) return { ok: false, error: compiled.error };
-    const expectedFilter = canonicalViewFilter(compiled.filter, properties);
+    const mapping = buildPropertyAliasMap(properties);
+    // Alias uniqueness is needed to compare a saved widget, not to create a
+    // new one. A source may legitimately have a property named another ID.
+    if (sameName.length === 1 && mapping.ambiguous.length > 0) return { ok: false, error: {
+      code: "dashboard_widget_property_alias_ambiguous",
+      message: `Ambiguous data source property aliases: ${mapping.ambiguous.join(", ")}.`,
+      fix: "Inspect the source property names and IDs before reconciling the widget.",
+    } };
+    const driftFields = (item: (typeof fullViews)[number], aliases = mapping.aliases): string[] => {
+      const drifted: string[] = [];
+      if (canonicalViewFilter(item.filter, aliases) !== canonicalViewFilter(compiled.filter, aliases)) drifted.push("filter");
+      if (sorts !== undefined && canonicalViewSorts(item.sorts, aliases) !== canonicalViewSorts(sorts, aliases)) drifted.push("sorts");
+      if (configuration !== undefined && !viewConfigurationMatches(item.configuration, configuration, aliases)) drifted.push("configuration");
+      return drifted;
+    };
     const matches = sameName.filter((item) =>
       item.type === type && item.data_source_id === data_source_id &&
-      canonicalViewFilter(item.filter, properties) === expectedFilter
+      driftFields(item).length === 0
     );
-    if (sameName.length === 1 && matches.length === 0)
-      return { ok: false, error: conflictError };
+    if (sameName.length === 1 && matches.length === 0) {
+      const drifted = driftFields(sameName[0]);
+      return { ok: false, error: {
+        ...conflictError,
+        message: `Widget "${name}" exists with drifted ${drifted.join(", ")}.`,
+      } };
+    }
     if (matches.length === 1) {
       pendingDashboardWidgetIds.delete(pendingKey);
       return {
@@ -843,8 +970,22 @@ register({
       const child = await notion.views.retrieve({ view_id: created.id });
       const parent = await notion.views.retrieve({ view_id });
       const p = parent as { configuration?: { rows?: Array<{ widgets?: Array<{view_id?: string}> }> } };
-      verified = (child as {dashboard_view_id?: string}).dashboard_view_id === view_id &&
-        Boolean(p.configuration?.rows?.some((r) => r.widgets?.some((w) => w.view_id === created.id)));
+      const saved = child as (typeof fullViews)[number];
+      // A membership receipt alone does not establish the requested settings.
+      // Resolve aliases after creation if the preflight did not need a schema.
+      let readbackMapping = mapping;
+      let schemaVerified = true;
+      if (Object.keys(properties).length === 0 &&
+          (compiled.filter != null || saved.filter != null || sorts !== undefined || configuration !== undefined)) {
+        const readbackProperties = await resolveViewFilterProperties(notion, data_source_id);
+        schemaVerified = readbackProperties.ok;
+        if (readbackProperties.ok) readbackMapping = buildPropertyAliasMap(readbackProperties.properties);
+      }
+      verified = schemaVerified && readbackMapping.ambiguous.length === 0 &&
+        saved.id === created.id && saved.name === name && saved.type === type &&
+        saved.data_source_id === data_source_id && saved.dashboard_view_id === view_id &&
+        Boolean(p.configuration?.rows?.some((r) => r.widgets?.some((w) => w.view_id === created.id))) &&
+        driftFields(saved, readbackMapping.aliases).length === 0;
     } catch { /* The created id remains authoritative; do not retry blindly. */ }
     if (verified) pendingDashboardWidgetIds.delete(pendingKey);
     else pendingDashboardWidgetIds.set(pendingKey, created.id);
