@@ -6,7 +6,7 @@ beforeAll(async () => {
 });
 
 describe("operations registry", () => {
-  it("registers every name in the OperationName union (51 total, including Dashboard widget reconciliation)", () => {
+  it("registers every name in the OperationName union (51 total, scoped reads use get_page_markdown)", () => {
     const names = operationNames();
     expect(names.length).toBe(51);
     expect(names).toContain("ensure_dashboard_widget");

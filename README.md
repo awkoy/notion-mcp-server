@@ -205,7 +205,7 @@ Docker, health checks and protocol versions: [docs/http-transport.md](./docs/htt
 
 ## Tools and operations
 
-Three tools, whichever of the 49 operations you end up calling: `notion_read` runs reads, `notion_write` runs writes, and `notion_describe` returns an operation's JSON Schema with a working example. Every id field also accepts a Notion URL, so paste what **Share → Copy link** gives you. Call examples, batch options and MCP resources: [docs/operations.md](./docs/operations.md).
+Three tools, whichever of the 50 operations you end up calling: `notion_read` runs reads, `notion_write` runs writes, and `notion_describe` returns an operation's JSON Schema with a working example. Every id field also accepts a Notion URL, so paste what **Share → Copy link** gives you. Call examples, batch options and MCP resources: [docs/operations.md](./docs/operations.md).
 
 ### Per-tool permissions
 
@@ -215,7 +215,7 @@ The read/write split lets you approve reads once and keep writes behind a prompt
 { "permissions": { "allow": ["mcp__notion__notion_read", "mcp__notion__notion_describe"] } }
 ```
 
-### Operations menu (49 ops, plus two aliases)
+### Operations menu (50 ops, plus two aliases)
 
 | Area | Operations |
 | --- | --- |
@@ -228,7 +228,7 @@ The read/write split lets you approve reads once and keep writes behind a prompt
 | **Users** | `list_users`, `get_user`, `get_bot_user` (alias: `get_self`) |
 | **Files** | `upload_file`, `upload_to_property`, `list_file_uploads`, `get_file_upload`, `get_file_url`, `get_image` |
 
-Widgets on a Dashboard view (`create_view` with `view_id`, and `ensure_dashboard_widget` for repeated automation): [docs/dashboard-widgets.md](./docs/dashboard-widgets.md). Markdown v2 and exact-match page edits through `content_updates`: [docs/markdown-v2-targeted-edits.md](./docs/markdown-v2-targeted-edits.md).
+Optional `heading` on `get_page_markdown` retrieves one section with a single Notion read: [docs/scoped-markdown-read.md](./docs/scoped-markdown-read.md). Widgets on a Dashboard view (`create_view` with `view_id`, and `ensure_dashboard_widget` for repeated automation): [docs/dashboard-widgets.md](./docs/dashboard-widgets.md). Markdown v2 and exact-match page edits through `content_updates`: [docs/markdown-v2-targeted-edits.md](./docs/markdown-v2-targeted-edits.md).
 
 ## FAQ
 

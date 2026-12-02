@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { selectMarkdownSection, ScopedMarkdownError } from "../utils/scoped-markdown.js";
 import { isFullPage } from "../utils/notion-sdk-runtime.js";
 import type { PageObjectResponse } from "@notionhq/client";
 import { getClient } from "../services/notion.js";
@@ -942,6 +943,14 @@ const GetPageMarkdownParams = z.object({
     .describe("Opt into Notion-flavored Markdown v2; default remains the API's current v1 until migration."),
   include_transcript: z.boolean().optional()
     .describe("Include meeting-note transcripts in the rendered Markdown, if authorized."),
+  heading: z.string().trim().min(1).max(180).optional()
+    .describe("Return a unique top-level Markdown heading section instead of the whole page. Reads Notion once."),
+  heading_level: z.number().int().min(1).max(6).optional()
+    .describe("Disambiguate a heading by level, 1 through 6."),
+  max_chars: z.number().int().min(1).max(100_000).optional()
+    .describe("Maximum characters returned when heading is specified."),
+}).refine((v) => v.heading !== undefined || (v.heading_level === undefined && v.max_chars === undefined), {
+  message: "heading_level and max_chars require heading.",
 });
 
 /**
@@ -969,11 +978,11 @@ register({
   access: "read",
   domain: "pages",
   description:
-    "Return a page's body as Notion-rendered markdown. Server-side conversion; round-trips with update_page_markdown. `truncated: true` or a non-empty `unknown_block_ids` means part of the page is missing from the markdown.",
+    "Return a page's body as Notion-rendered markdown. Optional heading selects a unique top-level section from one API read (no block-revision or attachment-byte proof); invalid or ambiguous scope fails closed. `truncated: true` or non-empty `unknown_block_ids` means the page is incomplete.",
   batchable: true,
   schema: GetPageMarkdownParams,
   example: { page_id: "<page-id>" },
-  handler: tryHandler(async ({ page_id, markdown_version, include_transcript }) => {
+  handler: tryHandler(async ({ page_id, markdown_version, include_transcript, heading, heading_level, max_chars }) => {
     const notion = await getClient();
     const response = await notion.pages.retrieveMarkdown({
       page_id,
@@ -982,15 +991,31 @@ register({
     });
     const truncated = response.truncated ?? false;
     const unknownBlockIds = response.unknown_block_ids ?? [];
+    let scoped: ReturnType<typeof selectMarkdownSection> | undefined;
+    if (heading !== undefined) {
+      try {
+        scoped = selectMarkdownSection({
+          markdown: response.markdown,
+          truncated: response.truncated,
+          unknown_block_ids: response.unknown_block_ids,
+          ...(response.warnings?.length ? { content_warnings: response.warnings } : {}),
+        }, heading, heading_level, max_chars);
+      } catch (error) {
+        if (error instanceof ScopedMarkdownError)
+          return { ok: false, error: { code: error.code, message: error.message, fix: error.fix } };
+        throw error;
+      }
+    }
     const warning = incompleteMarkdownWarning(truncated, unknownBlockIds);
     return withWarnings(
       {
         ok: true,
         data: {
           page_id,
-          markdown: response.markdown ?? "",
+          markdown: scoped?.markdown ?? response.markdown ?? "",
           truncated,
           unknown_block_ids: unknownBlockIds,
+          ...(scoped ? { heading_text: scoped.heading_text, heading_level: scoped.heading_level } : {}),
           ...(response.warnings?.length ? { content_warnings: response.warnings } : {}),
         },
       },
