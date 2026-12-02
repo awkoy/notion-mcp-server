@@ -293,20 +293,47 @@ function canonicalViewSorts(
   // An unexpected non-array response is unverified, not an empty sort list.
   // Preserve its shape so an explicit caller sort cannot falsely match it.
   if (!Array.isArray(sorts)) return stableStringify(sorts);
-  return stableStringify(normalizePropertySelectors(sorts, aliases, new Set(["property"])));
+  // Notion accepts timestamp sorts but does not persist them on the view.
+  // Treat them as ephemeral rather than reporting false drift on rerun.
+  const persistentSorts = sorts.filter((sort) =>
+    !sort || typeof sort !== "object" || Array.isArray(sort) ||
+    !("timestamp" in sort));
+  if (persistentSorts.length === 0) return stableStringify(null);
+  return stableStringify(normalizePropertySelectors(persistentSorts, aliases, new Set(["property"])));
 }
 
-function canonicalViewConfiguration(
-  configuration: unknown,
-  aliases: Map<string, string>,
-  stripReferenceLineIds = true
-): string {
-  return stableStringify(
-    normalizePropertySelectors(configuration ?? null, aliases, VIEW_CONFIG_PROPERTY_KEYS, {
-      stripResponseOnly: true,
-      stripReferenceLineIds,
-    })
-  );
+function normalizedViewConfiguration(configuration: unknown, aliases: Map<string, string>): unknown {
+  return normalizePropertySelectors(configuration ?? null, aliases, VIEW_CONFIG_PROPERTY_KEYS, {
+    stripResponseOnly: true,
+    stripReferenceLineIds: true,
+  });
+}
+
+// Saved views may include provider defaults and metadata not supplied by the
+// caller. Compare requested keys only, at every nested object level. Missing
+// requested fields and changed requested values still fail closed.
+function projectRequestedShape(saved: unknown, requested: unknown): unknown {
+  if (Array.isArray(requested)) {
+    if (!Array.isArray(saved)) return saved;
+    return saved.map((item, i) => i < requested.length
+      ? projectRequestedShape(item, requested[i]) : item);
+  }
+  if (requested !== null && typeof requested === "object" && !Array.isArray(requested)) {
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return saved;
+    return Object.fromEntries(Object.keys(requested).map((key) => [
+      key, projectRequestedShape((saved as Record<string, unknown>)[key],
+        (requested as Record<string, unknown>)[key]),
+    ]));
+  }
+  return saved;
+}
+
+function viewConfigurationMatches(saved: unknown, requested: unknown,
+  aliases: Map<string, string>): boolean {
+  const normalizedRequested = normalizedViewConfiguration(requested, aliases);
+  const normalizedSaved = normalizedViewConfiguration(saved, aliases);
+  return stableStringify(projectRequestedShape(normalizedSaved, normalizedRequested)) ===
+    stableStringify(normalizedRequested);
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -809,7 +836,9 @@ register({
     const compiled = compileViewFilter(where, filter, properties);
     if (!compiled.ok) return { ok: false, error: compiled.error };
     const mapping = buildPropertyAliasMap(properties);
-    if (mapping.ambiguous.length > 0) return { ok: false, error: {
+    // Alias uniqueness is needed to compare a saved widget, not to create a
+    // new one. A source may legitimately have a property named another ID.
+    if (sameName.length === 1 && mapping.ambiguous.length > 0) return { ok: false, error: {
       code: "dashboard_widget_property_alias_ambiguous",
       message: `Ambiguous data source property aliases: ${mapping.ambiguous.join(", ")}.`,
       fix: "Inspect the source property names and IDs before reconciling the widget.",
@@ -818,7 +847,7 @@ register({
       const drifted: string[] = [];
       if (canonicalViewFilter(item.filter, aliases) !== canonicalViewFilter(compiled.filter, aliases)) drifted.push("filter");
       if (sorts !== undefined && canonicalViewSorts(item.sorts, aliases) !== canonicalViewSorts(sorts, aliases)) drifted.push("sorts");
-      if (configuration !== undefined && canonicalViewConfiguration(item.configuration, aliases) !== canonicalViewConfiguration(configuration, aliases)) drifted.push("configuration");
+      if (configuration !== undefined && !viewConfigurationMatches(item.configuration, configuration, aliases)) drifted.push("configuration");
       return drifted;
     };
     const matches = sameName.filter((item) =>

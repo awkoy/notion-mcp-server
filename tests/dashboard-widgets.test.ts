@@ -624,6 +624,76 @@ describe("ensure_dashboard_widget", () => {
     expect(stub.views.create).not.toHaveBeenCalled();
   });
 
+  it("accepts timestamp sorts that Notion does not save, without hiding persisted sort drift", async () => {
+    const dashId = "dash-timestamps";
+    stub.dataSources.retrieve.mockResolvedValue({
+      id: "source-1", properties: { Due: { id: "due-id", type: "date" } },
+    });
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === dashId
+        ? { ...dashboard([]), id: dashId, configuration: { rows: [{ widgets: [{ view_id: "w-timestamps" }] }] } }
+        : { id: "w-timestamps", name: "Open Items", type: "table",
+            data_source_id: "source-1", dashboard_view_id: dashId,
+            filter: null, sorts: null }
+    );
+    const result = await dispatch("ensure_dashboard_widget", {
+      ...request, view_id: dashId,
+      sorts: [{ timestamp: "created_time", direction: "descending" }],
+    });
+    expect(result).toMatchObject({ ok: true, data: { action: "existing" } });
+    expect(stub.views.create).not.toHaveBeenCalled();
+  });
+
+  it("ignores server-added nested config defaults but detects changed caller keys", async () => {
+    const dashId = "dash-config-defaults";
+    stub.dataSources.retrieve.mockResolvedValue({ id: "source-1", properties: {
+      Status: { id: "status-id", type: "status" },
+    } });
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === dashId
+        ? { ...dashboard([]), id: dashId, configuration: { rows: [{ widgets: [{ view_id: "w-defaults" }] }] } }
+        : { id: "w-defaults", name: "Open Items", type: "table",
+            data_source_id: "source-1", dashboard_view_id: dashId, filter: null,
+            configuration: { type: "table", density: "compact", options: {
+              row_height: "large", extra_default: true,
+            } } }
+    );
+    const compatible = await dispatch("ensure_dashboard_widget", {
+      ...request, view_id: dashId,
+      configuration: { type: "table", options: { row_height: "large" } },
+    });
+    expect(compatible).toMatchObject({ ok: true, data: { action: "existing" } });
+    const changed = await dispatch("ensure_dashboard_widget", {
+      ...request, view_id: dashId,
+      configuration: { type: "table", options: { row_height: "small" } },
+    });
+    expect(changed).toMatchObject({
+      ok: false, error: { code: "dashboard_widget_conflict",
+        message: expect.stringContaining("configuration") },
+    });
+  });
+
+  it("does not reject a new widget due to an unrelated ambiguous property alias", async () => {
+    const dashId = "dash-new-alias-collision";
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === dashId ? { ...dashboard([]), id: dashId } :
+      { id: "w-new", name: "Open Items", type: "table",
+        data_source_id: "source-1", dashboard_view_id: dashId });
+    stub.dataSources.retrieve.mockResolvedValue({ id: "source-1", properties: {
+      collision: { id: "first-id", type: "status" },
+      Other: { id: "collision", type: "status" },
+      Status: { id: "status-id", type: "status" },
+    } });
+    stub.views.create.mockResolvedValue({
+      id: "w-new", name: "Open Items", type: "table", data_source_id: "source-1",
+    });
+    const result = await dispatch("ensure_dashboard_widget", {
+      ...request, view_id: dashId, where: { Status: "Open" },
+    });
+    expect(result.ok).toBe(true);
+    expect(stub.views.create).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves the created ID when immediate readback is unavailable", async () => {
     const dashId = "dash-readback-unavailable";
     stub.views.retrieve.mockResolvedValueOnce({ ...dashboard([]), id: dashId })
