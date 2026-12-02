@@ -1,60 +1,50 @@
-# Scoped Markdown page reads
+# Heading-scoped Markdown reads
 
-`get_page_section` is a read-only `notion_read` operation for retrieving one
-named heading section without returning the rest of a long Notion page.
-It is optional. Existing `get_page_markdown` responses and write operations
-are unchanged.
+Use the existing read operation `get_page_markdown` with optional `heading` to
+return only one section of a Notion page. This replaces the separate experimental
+`get_page_section` operation; ordinary unscoped reads are unchanged.
 
 ```json
 {
-  "operation": "get_page_section",
+  "operation": "get_page_markdown",
   "payload": {
     "page_id": "<page-id>",
     "heading": "Decisions",
     "heading_level": 2,
-    "max_chars": 20000
+    "max_chars": 20000,
+    "markdown_version": "v1"
   }
 }
 ```
 
-The heading text matches the rendered Markdown text exactly (case-sensitive).
-Only top-level Markdown headings are eligible, excluding code fences,
-blockquotes and comments. A same-level or higher-level heading ends the section;
-deeper headings remain inside it. Duplicate matching headings fail rather
-than guessing. `heading_level` can disambiguate different heading depths.
-Native Notion containers and raw HTML do not share GFM's heading boundary
-rules. This operation conservatively rejects **all non-comment raw HTML**,
-including inline markup and HTML nested in lists or quotes, rather than
-returning an incorrectly scoped section. Raw HTML in heading text is likewise
-unsupported. Use `get_page_markdown` or native block reads for those pages.
-Fenced/inline code and standalone HTML comments do not trigger this guard.
+One `pages.retrieveMarkdown` call supplies the rendered Markdown. Selection
+uses Markdown heading boundaries: the next heading of the same or higher level
+ends the section; lower-level headings remain inside it. Matches are exact and
+case-sensitive after normalizing whitespace and removing a trailing Notion
+attribute suffix such as `{color="blue"}` or `{toggle="true"}`.
+Duplicate headings fail unless `heading_level` makes the selection unique.
 
-## Completeness, provenance and limits
+## Safety and limitations
 
-For a **successful** result the operation reads the **entire page Markdown twice**
-using the selected `markdown_version` (v1 by default, v2 opt-in).
-If the first read already fails the heading or section-size checks, no second
-read is made. It refuses truncated pages,
-unknown/inaccessible blocks, Notion content warnings, missing explicit
-completeness metadata and differing snapshots.
-It also refuses full sources above one million characters and selections
-above `max_chars` (up to 100,000 characters).
+The selected range is checked for native HTML containers, including inline
+markup that a Markdown AST may not treat as a standalone block. Tables, toggles,
+callouts and other native containers *inside that section* fail closed because
+Markdown headings cannot independently establish their native block scope.
+Unrelated containers outside the selected range are not an error.
+HTML comments, fenced/inline code and self-closing Notion mention tags
+are not treated as container boundaries.
 
-A successful response includes only the selected `content`, its SHA-256,
-the full-page SHA-256, the matched heading depth and explicit
-`markdown_snapshot_verified: true`. This means two full Markdown snapshots
-were equal. It is **not** native block ID/revision/parent verification,
-attachment byte validation, human ACL proof, or transactional consistency.
-Those require independent evidence; use `get_block` /
-`get_block_children` and original sources as appropriate.
+Incomplete page metadata, inaccessible blocks, content warnings or a truncated
+page refuse scoped reads. Max source length is 1,000,000 characters and
+`max_chars` is bounded to 1 through 100,000. Errors include the reason and
+a suggested corrective action.
 
-The benefit is fewer characters returned to the MCP client/model, **not**
-less Notion API traffic or proven lower end-to-end latency: two full-page
-reads may be slower than one full Markdown read. No automatic switching
-between accounts or access scopes, hidden retries, write calls or
-background indexing is added.
+A successful result contains `page_id`, selected `markdown`,
+`heading_text`, `heading_level`, `truncated:false` and
+`unknown_block_ids:[]`. No second read, hashes, invented provenance fields
+or background indexing are performed. This is not native block identity,
+attachment-byte validation, ACL proof or a consistent revision snapshot.
 
-The operation is nonbatchable to prevent **batch-envelope** read amplification.
-It does not limit independent concurrent MCP calls; runtime/API rate controls
-must separately constrain their aggregate load.
-The usual read-only access/allowlist restrictions still apply.
+The operation remains batchable as before, so callers should constrain their
+own concurrency and adhere to the server's rate limits. Use `get_block` or
+`get_block_children` when native structure matters.

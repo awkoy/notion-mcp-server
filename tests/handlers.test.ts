@@ -575,86 +575,64 @@ describe("get_page_markdown", () => {
   });
 });
 
-describe("get_page_section", () => {
-  it("returns only a unique bounded Markdown heading section after two reads", async () => {
+describe("get_page_markdown heading", () => {
+  it("selects a bounded section with one read, independent of changing signed file URLs", async () => {
     notionStub.pages.retrieveMarkdown.mockResolvedValue({
-      markdown: "# Project\n## Decision\nEvidence\n## Other\nUnrelated",
+      markdown: "# Project\n## Decision\nEvidence\n## Data\n<table><tr><td>Unrelated</td></tr></table>",
       truncated: false, unknown_block_ids: [],
     });
-    const res = await dispatch("get_page_section", {
+    const res = await dispatch("get_page_markdown", {
       page_id: "p-1", heading: "Decision", max_chars: 200,
     });
-    expect(res).toMatchObject({
-      ok: true,
-      data: {
-        heading_text: "Decision", content: "## Decision\nEvidence",
-        markdown_snapshot_verified: true, native_block_provenance_verified: false,
-        attachment_bytes_verified: false, read_count: 2,
-      },
-    });
-    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(2);
+    expect(res).toMatchObject({ ok: true, data: {
+      page_id: "p-1", heading_text: "Decision",
+      heading_level: 2, markdown: "## Decision\nEvidence",
+    } });
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(1);
     expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
   });
 
-  it("passes the same requested Markdown version to both source reads", async () => {
+  it("passes the selected Markdown version in a single request", async () => {
     notionStub.pages.retrieveMarkdown.mockResolvedValue({
-      markdown: "# Decision\nText", truncated: false, unknown_block_ids: [],
+      markdown: "## Decision {color=\"blue\"}\nBody", truncated: false, unknown_block_ids: [],
     });
-    const res = await dispatch("get_page_section", {
+    const res = await dispatch("get_page_markdown", {
       page_id: "p-1", heading: "Decision", markdown_version: "v2",
     });
-    expect(res).toMatchObject({ ok: true });
-    expect(notionStub.pages.retrieveMarkdown).toHaveBeenNthCalledWith(1,
-      { page_id: "p-1", markdown_version: "v2" });
-    expect(notionStub.pages.retrieveMarkdown).toHaveBeenNthCalledWith(2,
-      { page_id: "p-1", markdown_version: "v2" });
-  });
-
-  it("refuses changed or incomplete pages without partial content", async () => {
-    notionStub.pages.retrieveMarkdown.mockResolvedValueOnce({
-      markdown: "# Decision\nOne", truncated: false, unknown_block_ids: [],
-    }).mockResolvedValueOnce({ markdown: "# Decision\nTwo", truncated: false, unknown_block_ids: [] });
-    const changed = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
-    expect(changed).toMatchObject({ ok: false, error: { code: "source_changed_during_read" } });
-    notionStub.pages.retrieveMarkdown.mockReset().mockResolvedValue({
-      markdown: "# Decision\nUnknown", unknown_block_ids: ["private"], truncated: false,
+    expect(res).toMatchObject({ ok: true, data: { heading_text: "Decision" } });
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(1);
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledWith({
+      page_id: "p-1", markdown_version: "v2",
     });
-    const incomplete = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
-    expect(incomplete).toMatchObject({ ok: false, error: { code: "incomplete_page" } });
-    expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { markdown: "# Decision\nText", unknown_block_ids: [] },
-    { markdown: "# Decision\nText", truncated: false },
-    { truncated: false, unknown_block_ids: [] },
-    { markdown: "# Decision\nText", truncated: false, unknown_block_ids: [], warnings: {} },
-  ])("rejects indeterminate completeness metadata: %j", async (source) => {
-    notionStub.pages.retrieveMarkdown.mockResolvedValue(source);
-    const res = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
+  it("refuses ambiguous headings and overlapping native containers with fixes", async () => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "## Decision\nA\n## Decision {toggle=\"true\"}\nB",
+      truncated: false, unknown_block_ids: [],
+    });
+    const ambiguous = await dispatch("get_page_markdown", { page_id: "p-1", heading: "Decision" });
+    expect(ambiguous).toMatchObject({ ok: false, error: {
+      code: "ambiguous_heading", fix: expect.any(String),
+    } });
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "## Decision\n<details><summary>Nested</summary></details>\n## Other\nOkay",
+      truncated: false, unknown_block_ids: [],
+    });
+    const invalid = await dispatch("get_page_markdown", { page_id: "p-1", heading: "Decision" });
+    expect(invalid).toMatchObject({ ok: false, error: {
+      code: "unsupported_heading_structure", fix: expect.any(String),
+    } });
+  });
+
+  it("rejects incomplete source without issuing a write", async () => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "## Decision\nUnknown", truncated: false, unknown_block_ids: ["private"],
+    });
+    const res = await dispatch("get_page_markdown", { page_id: "p-1", heading: "Decision" });
     expect(res).toMatchObject({ ok: false, error: { code: "incomplete_page" } });
     expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(1);
-  });
-
-  it("rejects missing completeness metadata on the second read", async () => {
-    notionStub.pages.retrieveMarkdown.mockResolvedValueOnce({
-      markdown: "# Decision\nText", truncated: false, unknown_block_ids: [],
-    }).mockResolvedValueOnce({ markdown: "# Decision\nText" });
-    const res = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
-    expect(res).toMatchObject({ ok: false, error: { code: "incomplete_page" } });
-    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(2);
-  });
-
-  it("refuses ambiguous headings and batch fanout", async () => {
-    notionStub.pages.retrieveMarkdown.mockResolvedValue({
-      markdown: "# Decision\nA\n## Decision\nB", truncated: false, unknown_block_ids: [],
-    });
-    const ambiguous = await dispatch("get_page_section", { page_id: "p-1", heading: "Decision" });
-    expect(ambiguous).toMatchObject({ ok: false, error: { code: "ambiguous_heading" } });
-    const batch = await dispatch("get_page_section", {
-      items: [{ page_id: "p-1", heading: "Decision" }],
-    });
-    expect(batch).toMatchObject({ ok: false });
+    expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
   });
 });
 

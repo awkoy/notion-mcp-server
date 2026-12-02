@@ -219,7 +219,7 @@ The read/write split lets you approve reads once and keep writes behind a prompt
 
 | Area | Operations |
 | --- | --- |
-| **Pages** | `create_page`, `get_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page` (alias: `trash_page`), `restore_page`, `search_pages`, `move_page`, `get_page_markdown`, `get_page_section`, `update_page_markdown` |
+| **Pages** | `create_page`, `get_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page` (alias: `trash_page`), `restore_page`, `search_pages`, `move_page`, `get_page_markdown`, `update_page_markdown` |
 | **Blocks** | `append_blocks`, `get_block`, `get_block_children`, `query_meeting_notes`, `update_block`, `delete_block`, `batch_mixed_blocks` |
 | **Databases** | `create_database`, `query_database`, `update_database`, `delete_database` |
 | **Data sources** | `list_data_sources`, `get_data_source`, `update_data_source`, `delete_data_source`, `list_data_source_templates` |
@@ -228,7 +228,7 @@ The read/write split lets you approve reads once and keep writes behind a prompt
 | **Users** | `list_users`, `get_user`, `get_bot_user` (alias: `get_self`) |
 | **Files** | `upload_file`, `upload_to_property`, `list_file_uploads`, `get_file_upload`, `get_file_url`, `get_image` |
 
-Scoped read-only retrieval of one unique heading from a complete Notion page: [docs/scoped-markdown-read.md](./docs/scoped-markdown-read.md). Widgets on a Dashboard view (`create_view` with `view_id`, and `ensure_dashboard_widget` for repeated automation): [docs/dashboard-widgets.md](./docs/dashboard-widgets.md). Markdown v2 and exact-match page edits through `content_updates`: [docs/markdown-v2-targeted-edits.md](./docs/markdown-v2-targeted-edits.md).
+Optional `heading` on `get_page_markdown` retrieves one section with a single Notion read: [docs/scoped-markdown-read.md](./docs/scoped-markdown-read.md). Widgets on a Dashboard view (`create_view` with `view_id`, and `ensure_dashboard_widget` for repeated automation): [docs/dashboard-widgets.md](./docs/dashboard-widgets.md). Markdown v2 and exact-match page edits through `content_updates`: [docs/markdown-v2-targeted-edits.md](./docs/markdown-v2-targeted-edits.md).
 
 ## FAQ
 

@@ -11,7 +11,6 @@ export type OperationName =
   | "search_pages"
   | "get_page"
   | "get_page_markdown"
-  | "get_page_section"
   | "move_page"
   | "update_page_markdown"
   | "append_blocks"
