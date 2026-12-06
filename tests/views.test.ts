@@ -350,6 +350,16 @@ describe("create_view", () => {
     expect(notionStub.dataSources.retrieve).toHaveBeenCalledWith({ data_source_id: "ds-1" });
   });
 
+  it.each([{ postion: { type: "after_block", block_id: "b-1" } },
+           { show_data_source_titles: false }])("rejects unknown linked-create fields before mutation: %j", async (extra) => {
+    const res = await dispatch("create_view", {
+      data_source_id: "ds-1", name: "Linked", type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" }, ...extra },
+    });
+    expect(res.ok).toBe(false);
+    expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+
   it("holds null linked create response without retry", async () => {
     notionStub.views.create.mockResolvedValueOnce(null);
     const res = await dispatch("create_view", {

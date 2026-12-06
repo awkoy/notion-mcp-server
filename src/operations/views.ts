@@ -81,7 +81,7 @@ const CREATE_DATABASE_TARGET_SCHEMA = z.object({
   show_data_source_title: z.boolean().optional().describe(
     "Whether the linked database displays the referenced data source title."
   ),
-}).describe("Create a native linked database block on a page referencing data_source_id.");
+}).strict().describe("Create a native linked database block on a page referencing data_source_id.");
 
 type ClientInstance = Awaited<ReturnType<typeof getClient>>;
 type OpError = { code: string; message: string; fix: string };
