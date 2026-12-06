@@ -34,8 +34,12 @@ Unrelated containers outside the selected range are not an error.
 HTML comments, fenced/inline code and self-closing Notion mention tags
 are not treated as container boundaries.
 
-Incomplete page metadata, inaccessible blocks, content warnings or a truncated
-page refuse scoped reads. Max source length is 1,000,000 characters and
+Scoped reads require explicit `truncated: false` and `unknown_block_ids: []`
+from the upstream response. Both fields are required by the pinned Notion API
+and SDK; missing or malformed values are not evidence of completeness.
+Warnings may be absent or an empty array, but malformed or nonempty warnings
+also refuse selection. Ordinary unscoped reads retain their existing response
+defaults for compatibility. Max source length is 1,000,000 characters and
 `max_chars` is bounded to 1 through 100,000. Errors include the reason and
 a suggested corrective action.
 

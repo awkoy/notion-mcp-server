@@ -996,9 +996,13 @@ register({
       try {
         scoped = selectMarkdownSection({
           markdown: response.markdown,
+          // The pinned API requires these completeness fields. Do not use
+          // legacy unscoped defaults as evidence of a complete source.
           truncated: response.truncated,
           unknown_block_ids: response.unknown_block_ids,
-          ...(response.warnings?.length ? { content_warnings: response.warnings } : {}),
+          // Optional warnings may be absent, but malformed values must reach
+          // the selector's validation rather than be hidden by a length test.
+          content_warnings: response.warnings,
         }, heading, heading_level, max_chars);
       } catch (error) {
         if (error instanceof ScopedMarkdownError)

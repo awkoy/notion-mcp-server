@@ -649,6 +649,49 @@ describe("get_page_markdown heading", () => {
     } });
   });
 
+  it.each([undefined, []])("accepts explicit complete metadata with optional warnings %j", async (warnings) => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "## Decision\nEvidence\n## Next\nOutside",
+      truncated: false, unknown_block_ids: [],
+      ...(warnings === undefined ? {} : { warnings }),
+    });
+    expect(await dispatch("get_page_markdown", {
+      page_id: "p-1", heading: "Decision",
+    })).toEqual({ ok: true, data: {
+      page_id: "p-1", markdown: "## Decision\nEvidence",
+      truncated: false, unknown_block_ids: [],
+      heading_text: "Decision", heading_level: 2,
+    } });
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(1);
+    expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["both completeness fields omitted", {}],
+    ["truncated omitted", { unknown_block_ids: [] }],
+    ["unknown_block_ids omitted", { truncated: false }],
+    ["truncated null", { truncated: null, unknown_block_ids: [] }],
+    ["truncated true", { truncated: true, unknown_block_ids: [] }],
+    ["truncated string", { truncated: "false", unknown_block_ids: [] }],
+    ["unknown_block_ids null", { truncated: false, unknown_block_ids: null }],
+    ["unknown_block_ids malformed", { truncated: false, unknown_block_ids: "" }],
+    ["unknown block present", { truncated: false, unknown_block_ids: ["private"] }],
+    ["warnings present", { truncated: false, unknown_block_ids: [], warnings: [{ code: "warning", message: "Incomplete" }] }],
+    ["warnings null", { truncated: false, unknown_block_ids: [], warnings: null }],
+    ["warnings empty string", { truncated: false, unknown_block_ids: [], warnings: "" }],
+    ["warnings malformed object", { truncated: false, unknown_block_ids: [], warnings: {} }],
+    ["warnings malformed number", { truncated: false, unknown_block_ids: [], warnings: 0 }],
+  ])("fails closed with %s", async (_label, metadata) => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "## Decision\nEvidence", ...metadata as object,
+    });
+    expect(await dispatch("get_page_markdown", {
+      page_id: "p-1", heading: "Decision",
+    })).toMatchObject({ ok: false, error: { code: "incomplete_page", fix: expect.any(String) } });
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(1);
+    expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
+  });
+
   it("rejects incomplete source without issuing a write", async () => {
     notionStub.pages.retrieveMarkdown.mockResolvedValue({
       markdown: "## Decision\nUnknown", truncated: false, unknown_block_ids: ["private"],
