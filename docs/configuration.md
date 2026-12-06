@@ -100,7 +100,7 @@ The server stats the file before reading it and refuses anything that isn't a re
 
 **Error codes.** `path_not_allowed` (outside the root, a dot-named path or a system or app-data folder, or any path over HTTP without a root), `validation_error` (a path that doesn't exist or can't be read, or isn't a regular file), `url_refused` (a scheme other than http(s), or a host that resolves to a non-public address), `too_large`, `timeout`, and `fetch_failed` (DNS failure, a non-2xx answer, too many redirects).
 
-**Attachment errors.** `remote_html_embed_refused` (URL-sourced HTML cannot become an embed; no fetch/upload occurs), `unsupported_embed_type` (wrong filename or MIME), `embed_content_type_unverified` (Notion did not confirm text/html after upload; reuse the returned file_upload_id and do not re-upload), `attach_failed` (Notion definitively rejected the attachment; preserve file_upload_id), and `attach_outcome_unknown` (append may have committed despite a lost/malformed response; do not re-upload or append again until exact native child-block reconciliation). `attach_to.attach_as` supports `auto`, `file`, and trusted local/base64 `embed` modes.
+**Attachment errors.** `remote_html_embed_refused` (URL-sourced HTML cannot become an embed; no fetch/upload occurs), `unsupported_embed_type` (wrong filename or MIME), `embed_content_type_unverified` (Notion did not confirm text/html after upload; reuse the returned file_upload_id and do not re-upload), `attach_failed` (Notion definitively rejected the attachment; preserve file_upload_id), and `attach_outcome_unknown` (append may have committed despite a lost/malformed response; do not re-upload or append again; automatic exact native origin recovery is unsupported). `attach_to.attach_as` supports `auto`, `file`, and trusted local/base64 `embed` modes.
 
 ### File URLs and `notion-file:` refs
 
@@ -129,3 +129,9 @@ Logs go to stderr and are also sent to the client as MCP `notifications/message`
 - MCP 2026-07-28 clients have no such call. They ask per request with the `io.modelcontextprotocol/logLevel` envelope key, so a request without it gets no log notifications.
 
 Stderr is unaffected either way. At `debug` you also get one line per `notion_read` / `notion_write` call: operation, batch size, duration, ok or error. The payload and page content are never logged.
+
+### Uploaded HTML publication and upload recovery
+
+Uploaded file-backed embeds require the server operator to explicitly set `NOTION_ALLOW_HTML_EMBEDS=true` (default denied). The upload-and-attach route also requires `append_blocks` permission. Ordinary file attachments remain available, and remote URL sources cannot be used for uploaded HTML embeds. The flag is server-side, not a caller-provided approval. Structured block creation/update also refuses file-backed embeds without this flag. HTML is not sanitized; a MIME match is not a content safety review.
+
+A lost or malformed create/send/complete response returns `upload_outcome_unknown` with `upload_state` containing phase, known upload ID, and multipart part number where available. A definite rejection returns `upload_phase_rejected`. Do not repeat the composed upload; if an ID is known, inspect `get_file_upload` read-only. An upload status does not prove which part was committed. No durable resume or automatic exactly-once guarantee is provided. For uncertain append, Notion documents that file-backed embeds read back as temporary signed URLs, not the original upload ID; exact automatic identity recovery is unsupported. Do not retry without independent evidence. See https://developers.notion.com/reference/block and https://developers.notion.com/docs/working-with-files-and-media.

@@ -70,6 +70,7 @@ export type OperationResult<T = unknown> =
   | { ok: false; error: OperationError };
 
 export type OperationError = {
+  upload_state?: { phase: "create" | "send" | "complete"; outcome: "unknown" | "rejected"; file_upload_id?: string; part_number?: number };
   code: string;
   message: string;
   path?: (string | number)[];
