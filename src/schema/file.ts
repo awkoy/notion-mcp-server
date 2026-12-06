@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const FILE_UPLOAD_ID_SCHEMA = z.uuid().describe("UUID returned by upload_file.");
+
 export const EXTERNAL_FILE_SCHEMA = z.object({
   type: z.literal("external").describe("Type of file source"),
   external: z
@@ -13,7 +15,7 @@ export const FILE_UPLOAD_SCHEMA = z.object({
   type: z.literal("file_upload").describe("Type of file source"),
   file_upload: z
     .object({
-      id: z.string().describe("file_upload_id returned by upload_file"),
+      id: FILE_UPLOAD_ID_SCHEMA,
     })
     .describe("A file already uploaded through upload_file"),
 });

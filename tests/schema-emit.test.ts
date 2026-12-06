@@ -164,7 +164,7 @@ describe("tabs and modern layout block schemas", () => {
     expect(
       EMBED_BLOCK_REQUEST_SCHEMA.safeParse({
         type: "embed",
-        embed: { type: "file_upload", file_upload: { id: "fu-123" } },
+        embed: { type: "file_upload", file_upload: { id: "43833259-72ae-404e-8441-b6577f3159b4" } },
       }).success
     ).toBe(true);
   });
@@ -258,7 +258,7 @@ describe("active block input validation", () => {
     const parsed = TEXT_BLOCK_REQUEST_SCHEMA.safeParse({
       type: "callout",
       callout: { rich_text: [],
-        icon: { type: "file_upload", file_upload: { id: "fu-icon-1" } } },
+        icon: { type: "file_upload", file_upload: { id: "43833259-72ae-404e-8441-b6577f3159b4" } } },
     });
     expect(parsed.success).toBe(true);
   });
@@ -316,7 +316,7 @@ describe("nested block request safety", () => {
     expect(EMBED_BLOCK_REQUEST_SCHEMA.safeParse({
       type: "embed", embed: {
         url: "https://example.com",
-        type: "file_upload", file_upload: { id: "fu-123" },
+        type: "file_upload", file_upload: { id: "43833259-72ae-404e-8441-b6577f3159b4" },
       },
     }).success).toBe(false);
   });

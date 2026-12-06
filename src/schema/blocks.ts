@@ -4,7 +4,7 @@ import { ICON_SCHEMA } from "./icon.js";
 import { RICH_TEXT_ITEM_REQUEST_SCHEMA } from "./rich-text.js";
 import { preprocessJson } from "./preprocess.js";
 import { LANGUAGE_SCHEMA } from "./lang.js";
-import { EXTERNAL_FILE_SCHEMA, FILE_UPLOAD_SCHEMA } from "./file.js";
+import { EXTERNAL_FILE_SCHEMA, FILE_UPLOAD_SCHEMA, FILE_UPLOAD_ID_SCHEMA } from "./file.js";
 import { notionId } from "./id.js";
 
 // Only `type` is a request field. `object`, `created_time`, `has_children`,
@@ -106,7 +106,7 @@ export const CALLOUT_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
     // file_upload for callouts too. A subsequent icon-schema PR expands this.
     icon: z.union([
       ICON_SCHEMA,
-      z.object({ type: z.literal("file_upload"), file_upload: z.object({ id: notionId() }) }),
+      z.strictObject({ type: z.literal("file_upload"), file_upload: z.strictObject({ id: FILE_UPLOAD_ID_SCHEMA }) }),
     ]).optional().describe("Callout icon: emoji or file_upload (additional icon types follow the shared icon schema)."),
     children: z.array(NESTED_BLOCK_REQUEST_SCHEMA).max(100).optional(),
   }).describe("Callout block content"),
@@ -171,8 +171,8 @@ export const EMBED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
       caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
     }).strict(),
     z.object({
-      type: z.literal("file_upload").optional(),
-      file_upload: z.object({ id: notionId().describe("Uploaded file_upload ID.") }),
+      type: z.literal("file_upload"),
+      file_upload: z.strictObject({ id: FILE_UPLOAD_ID_SCHEMA }),
       caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
     }).strict(),
   ]),
@@ -203,11 +203,12 @@ export const COLUMN_LIST_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend
       const ratios = cl.children
         .map((c) => c.column.width_ratio)
         .filter((r): r is number => typeof r === "number");
-      if (ratios.length > 0 && ratios.reduce((a, b) => a + b, 0) > 1.0001) {
+      if (ratios.length > 0 && (ratios.length !== cl.children.length ||
+          Math.abs(ratios.reduce((a, b) => a + b, 0) - 1) > 0.0001)) {
         ctx.addIssue({
           code: "custom",
           path: ["children"],
-          message: "Sum of column width_ratio values cannot exceed 1.",
+          message: "Provide width_ratio for all columns (sum must equal 1) or omit all ratios for equal widths.",
         });
       }
     }),
@@ -293,6 +294,8 @@ export const BLOCK_INPUT_SCHEMA = z
     // surface (tables, bookmarks, videos and future types). Validate only
     // modern native shapes whose typed schemas this PR actually introduces.
     const typed: Record<string, { safeParse: (v: unknown) => z.ZodSafeParseResult<unknown> }> = {
+      paragraph: PARAGRAPH_BLOCK_REQUEST_SCHEMA,
+      callout: CALLOUT_BLOCK_REQUEST_SCHEMA,
       tab: TAB_BLOCK_REQUEST_SCHEMA,
       column_list: COLUMN_LIST_BLOCK_REQUEST_SCHEMA,
       column: COLUMN_BLOCK_REQUEST_SCHEMA,
@@ -386,5 +389,5 @@ export const BLOCK_INPUT_SCHEMA = z
     }
   })
   .describe(
-    'A Notion block: { "type": "<name>", "<name>": { ... } }. Prefer `markdown` for prose.'
+    'A Notion block: { "type": "<name>", "<name>": { ... } }. The emitted schema is a forward-compatible structural fallback; known native shapes, body presence, recursion bounds and cross-field constraints are checked at runtime. Prefer `markdown` for prose.'
   );
