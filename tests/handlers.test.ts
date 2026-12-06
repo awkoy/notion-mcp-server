@@ -742,6 +742,32 @@ describe("update_page_markdown", () => {
     expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
   });
 
+  it.each(["after_content", "before_content"] as const)(
+    "rejects whitespace-only %s anchors without calling the SDK", async (type) => {
+      for (const anchor of ["", " ", "\t", "\n", " \r\n\t "]) {
+        expect(await dispatch("update_page_markdown", {
+          page_id: "p-1", markdown: "New entry", markdown_version: "v2",
+          insert_content: { position: { type, anchor } },
+        })).toMatchObject({ ok: false });
+      }
+      expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["after_content", "before_content"] as const)(
+    "preserves meaningful whitespace in %s anchors", async (type) => {
+      const anchor = "  - [ ] Draft agenda\n";
+      notionStub.pages.updateMarkdown.mockResolvedValue({ id: "p-1" });
+      expect(await dispatch("update_page_markdown", {
+        page_id: "p-1", markdown: "New entry", markdown_version: "v2",
+        insert_content: { position: { type, anchor } },
+      })).toMatchObject({ ok: true });
+      expect(notionStub.pages.updateMarkdown).toHaveBeenCalledWith(
+        expect.objectContaining({ insert_content: { content: "New entry", position: { type, anchor } } })
+      );
+    }
+  );
+
   it("rejects an empty anchor and ambiguous anchor/after selectors", async () => {
     const empty = await dispatch("update_page_markdown", {
       page_id: "p-1", markdown: "New entry", markdown_version: "v2",

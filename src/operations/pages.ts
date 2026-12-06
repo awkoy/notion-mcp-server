@@ -1032,8 +1032,8 @@ const UpdatePageMarkdownParams = z.object({
       z.discriminatedUnion("type", [
         z.object({ type: z.literal("start") }),
         z.object({ type: z.literal("end") }),
-        z.object({ type: z.literal("after_content"), anchor: z.string().min(1) }),
-        z.object({ type: z.literal("before_content"), anchor: z.string().min(1) }),
+        z.object({ type: z.literal("after_content"), anchor: z.string().refine((value) => value.trim().length > 0, "Anchor must contain non-whitespace content.") }),
+        z.object({ type: z.literal("before_content"), anchor: z.string().refine((value) => value.trim().length > 0, "Anchor must contain non-whitespace content.") }),
       ]),
     ]).optional().describe(
       'Use "start"/"end" or { type: "after_content" | "before_content", anchor: "## Exact heading" }. Anchored positions require markdown_version: "v2".'
