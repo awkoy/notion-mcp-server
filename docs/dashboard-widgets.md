@@ -41,13 +41,20 @@ has not yet reflected the change. `verified:true` requires the returned widget
 identity, source, type, dashboard membership and requested saved settings to
 match. `verified:false` means reconcile the returned ID and saved settings
 before any retry; it does not mean creation failed. This server serializes
-Dashboard create and ensure requests by Dashboard ID, preventing same-process
-check-then-create races. A later ensure for the same name cannot clear a
+Dashboard create and ensure requests by authorization identity and Dashboard ID,
+preventing same-process check-then-create races within that authorization.
+The selected client is captured before queue admission; replacement clients
+using the same token share the queue, while unrelated authorizations and
+different dashboards have independent queues. Idle queues and empty pending-ID
+partitions are removed; unresolved pending IDs are retained until reconciled.
+A later ensure for the same name cannot clear a
 pending creation using a different matching widget ID; it is held with
 `dashboard_widget_verification_pending` until the original ID is visible.
 Conflicting settings on the original ID remain a conflict. The
 pending-ID guard lives in memory, not in a distributed transaction: another
-server process, a restart, or an external Notion writer can still race.
+server process, a restart, a different credential accessing the same physical
+Dashboard, or an external Notion writer can still race. This does not partition
+the server-wide provider rate limiter or coordinate external writers.
 Keep a stable idempotency_key where supported; reconcile uncertain outcomes
 before retrying and do not run cross-case filter migrations.
 

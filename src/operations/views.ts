@@ -573,29 +573,52 @@ register({
 // create_view
 // ──────────────────────────────────────────────────────────────────────────
 
-// Serialize check-then-create Dashboard mutations inside this server process.
-// No local mutex can coordinate separate MCP servers or external Notion writers.
-const dashboardWrites = new Map<string, Promise<void>>();
-// A completed create whose membership readback lagged must not be retried as
-// a fresh create in this process. Keep the ID until a later read confirms it.
-const pendingWidgetsByAuthorization = new Map<string | symbol, Map<string, string>>();
-function pendingWidgetsFor(client: object): Map<string, string> {
-  const partition = clientAuthorizationPartition(client);
+// Serialize check-then-create Dashboard mutations per authorization and
+// dashboard inside this process. Separate credentials/processes/external
+// writers are not coordinated by this mutex.
+type AuthorizationPartition = ReturnType<typeof clientAuthorizationPartition>;
+const dashboardWrites = new Map<AuthorizationPartition, Map<string, Promise<void>>>();
+
+// Retain only genuinely pending IDs. Read paths must not allocate partitions.
+// Mutate the current map, never a reference captured across an SDK await:
+// another dashboard in the same authorization may have removed its last ID.
+const pendingWidgetsByAuthorization = new Map<AuthorizationPartition, Map<string, string>>();
+function rememberPendingWidget(partition: AuthorizationPartition, key: string, id: string): void {
   let pending = pendingWidgetsByAuthorization.get(partition);
   if (!pending) {
     pending = new Map();
     pendingWidgetsByAuthorization.set(partition, pending);
   }
-  return pending;
+  pending.set(key, id);
 }
 
-function serializeDashboardWrite<T>(viewId: string, run: () => Promise<T>): Promise<T> {
-  const previous = dashboardWrites.get(viewId) ?? Promise.resolve();
+function forgetPendingWidget(partition: AuthorizationPartition, key: string): void {
+  const pending = pendingWidgetsByAuthorization.get(partition);
+  if (!pending) return;
+  pending.delete(key);
+  if (pending.size === 0) pendingWidgetsByAuthorization.delete(partition);
+}
+
+function serializeDashboardWrite<T>(
+  partition: AuthorizationPartition, viewId: string, run: () => Promise<T>
+): Promise<T> {
+  let writes = dashboardWrites.get(partition);
+  if (!writes) {
+    writes = new Map();
+    dashboardWrites.set(partition, writes);
+  }
+  const queue = writes;
+  const previous = queue.get(viewId) ?? Promise.resolve();
   const current = previous.then(run, run);
   const settled = current.then(() => {}, () => {});
-  dashboardWrites.set(viewId, settled);
+  queue.set(viewId, settled);
   void settled.then(() => {
-    if (dashboardWrites.get(viewId) === settled) dashboardWrites.delete(viewId);
+    // Only the current tail may remove its queue; never remove newer work.
+    if (queue.get(viewId) !== settled) return;
+    queue.delete(viewId);
+    if (queue.size === 0 && dashboardWrites.get(partition) === queue) {
+      dashboardWrites.delete(partition);
+    }
   });
   return current;
 }
@@ -697,7 +720,6 @@ register({
     data_source_id, database_id, view_id, placement,
     name, type, where, filter, sorts, configuration, verbose,
   }) => {
-    const run = async (): Promise<OperationResult<unknown>> => {
     if (REQUIRES_CONFIG[type] && configuration === undefined) {
       return { ok: false, error: {
         code: "missing_view_config",
@@ -719,6 +741,7 @@ register({
     const conflict = viewFilterConflict(where, filter);
     if (conflict) return { ok: false, error: conflict };
     const notion = await getClient();
+    const run = async (): Promise<OperationResult<unknown>> => {
     if (view_id) {
       const dashboard = await notion.views.retrieve({ view_id });
       const error = checkDashboardCapacity(dashboard, placement);
@@ -753,7 +776,7 @@ register({
     const view = await notion.views.create(asSdk<CreateViewBody>(body));
     return { ok: true, data: slimView(view, verbose ?? false) };
     };
-    return view_id ? serializeDashboardWrite(view_id, run) : run();
+    return view_id ? serializeDashboardWrite(clientAuthorizationPartition(notion), view_id, run) : run();
   }),
 });
 
@@ -791,7 +814,6 @@ register({
     view_id, data_source_id, placement, name, type, where, filter,
     sorts, configuration, verbose, dry_run,
   }): Promise<OperationResult<unknown>> => {
-    const run = async (): Promise<OperationResult<unknown>> => {
     if (type === "dashboard") return { ok: false, error: {
       code: "nested_dashboard_not_supported",
       message: "A Dashboard widget cannot itself be another Dashboard.",
@@ -803,7 +825,10 @@ register({
     } };
     const conflict = viewFilterConflict(where, filter);
     if (conflict) return { ok: false, error: conflict };
+    // Capture the same client used for authorization and all queued SDK calls.
     const notion = await getClient();
+    const partition = clientAuthorizationPartition(notion);
+    const run = async (): Promise<OperationResult<unknown>> => {
     const dashboard = await notion.views.retrieve({ view_id });
     const target = dashboard as {
       type?: string; configuration?: { rows?: Array<{widgets?: Array<{view_id?: string}>}> };
@@ -836,12 +861,12 @@ register({
         sameName[0].type !== type || sameName[0].data_source_id !== data_source_id
       ))) return { ok: false, error: conflictError };
 
-    const pendingDashboardWidgetIds = pendingWidgetsFor(notion);
+    const pendingDashboardWidgetIds = pendingWidgetsByAuthorization.get(partition);
     const pendingKey = JSON.stringify([view_id, name, data_source_id]);
     // Same-name uniqueness is dashboard-wide within one authorization scope.
     // A hidden create for another source must not expose its ID or permit a
     // duplicate widget while membership readback is still uncertain.
-    const otherSourcePending = [...pendingDashboardWidgetIds.keys()].some((key) => {
+    const otherSourcePending = [...(pendingDashboardWidgetIds?.keys() ?? [])].some((key) => {
       const [dashboardId, widgetName, sourceId] = JSON.parse(key);
       return dashboardId === view_id && widgetName === name && sourceId !== data_source_id;
     });
@@ -850,7 +875,7 @@ register({
       message: "A same-name widget creation for another data source is not yet verified.",
       fix: "Reconcile the earlier creation before creating another same-name widget.",
     } };
-    const pendingId = pendingDashboardWidgetIds.get(pendingKey);
+    const pendingId = pendingDashboardWidgetIds?.get(pendingKey);
     const pendingError: OpError | undefined = pendingId ? {
       code: "dashboard_widget_verification_pending",
       message: `Widget "${name}" was created as ${pendingId}, but its identity, membership or saved settings are not yet verifiable.`,
@@ -897,7 +922,7 @@ register({
       } };
     }
     if (matches.length === 1) {
-      pendingDashboardWidgetIds.delete(pendingKey);
+      forgetPendingWidget(partition, pendingKey);
       return {
         ok: true, data: { action: "existing", widget: slimView(matches[0], verbose ?? false), verified: true },
       };
@@ -939,14 +964,14 @@ register({
         Boolean(p.configuration?.rows?.some((r) => r.widgets?.some((w) => w.view_id === created.id))) &&
         driftFields(saved, readbackMapping.aliases).length === 0;
     } catch { /* The created id remains authoritative; do not retry blindly. */ }
-    if (verified) pendingDashboardWidgetIds.delete(pendingKey);
-    else pendingDashboardWidgetIds.set(pendingKey, created.id);
+    if (verified) forgetPendingWidget(partition, pendingKey);
+    else rememberPendingWidget(partition, pendingKey, created.id);
     return { ok: true, data: {
       action: "created", widget: slimView(created, verbose ?? false), verified,
       ...(verified ? {} : { verification_required: true }),
     } };
     };
-    return serializeDashboardWrite(view_id, run);
+    return serializeDashboardWrite(partition, view_id, run);
   }),
 });
 
