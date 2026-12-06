@@ -11,7 +11,8 @@ import { ICON_SCHEMA } from "../schema/icon.js";
 import { FILE_SCHEMA } from "../schema/file.js";
 import { TEXT_RICH_TEXT_ITEM_REQUEST_SCHEMA } from "../schema/rich-text.js";
 import { WHERE_SCHEMA, compileWhere, type PropertyTypes } from "../schema/filter-dsl.js";
-import { getDataSourceSchema } from "../services/schema-cache.js";
+import { getDataSourceSchema, forgetReciprocalRelationTargets } from "../services/schema-cache.js";
+import { reciprocalTargetAccessError } from "./reciprocal-access.js";
 import type { OperationResult } from "./types.js";
 import {
   asSdk,
@@ -110,7 +111,7 @@ register({
   access: "write",
   domain: "databases",
   description:
-    "Create a new database, either from `properties` (a map of name → property-type definition) or from `database_type` (tasks, projects or skills) for Notion's canonical schema.",
+    "Create a new database, either from `properties` (a map of name → property-type definition) or from `database_type` (tasks, projects or skills) for Notion's canonical schema. Reciprocal relation properties can create a caller-named property in another existing data source: this operation requires authority to modify the target as well.",
   batchable: true,
   schema: CreateDatabaseParams,
   example: { database_type: "tasks", title: "Sprint tasks" },
@@ -158,6 +159,8 @@ register({
       : params.title
         ? [{ type: "text" as const, text: { content: params.title } }]
         : [];
+    const reciprocalError = reciprocalTargetAccessError(params.properties);
+    if (reciprocalError) return { ok: false, error: reciprocalError };
     const notion = await getClient();
     const body = {
       parent,
@@ -171,7 +174,8 @@ register({
       ...(params.icon !== undefined ? { icon: params.icon } : {}),
       ...(params.cover !== undefined ? { cover: params.cover } : {}),
     };
-    const response = await notion.databases.create(asSdk<CreateDatabaseBody>(body));
+    const response = await notion.databases.create(asSdk<CreateDatabaseBody>(body))
+      .finally(() => forgetReciprocalRelationTargets(params.properties));
     return { ok: true, data: slimDatabase(response, params.verbose ?? false) };
   }),
 });

@@ -392,6 +392,50 @@ describe("update_data_source", () => {
     });
   });
 
+  it("forwards a reciprocal relation only with nested dual_property fields", async () => {
+    notionStub.dataSources.update.mockResolvedValue({ id: "ds-1" });
+    const relation = {
+      type: "relation",
+      relation: {
+        data_source_id: "target-1",
+        type: "dual_property",
+        dual_property: { synced_property_name: "Backlinks" },
+      },
+    };
+    vi.stubEnv("NOTION_ALLOWED_RECIPROCAL_TARGETS", "target-1");
+    const res = await dispatch("update_data_source", {
+      data_source_id: "ds-1", properties: { Connections: relation },
+    }).finally(() => vi.unstubAllEnvs());
+    expect(res).toMatchObject({ ok: true });
+    expect(notionStub.dataSources.update.mock.calls[0][0]).toMatchObject({
+      properties: { Connections: relation },
+    });
+  });
+
+  it("rejects missing reciprocal mode before data-source update", async () => {
+    const res = await dispatch("update_data_source", {
+      data_source_id: "ds-1", properties: { Connections: {
+        type: "relation", relation: { data_source_id: "target-1",
+          dual_property: { synced_property_name: "Backlinks" } }
+      } },
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: "validation_error" } });
+    expect(notionStub.dataSources.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects top-level reciprocal property fields before updating any data source", async () => {
+    const res = await dispatch("update_data_source", {
+      data_source_id: "ds-1",
+      properties: { Connections: {
+        type: "relation", relation: {
+          data_source_id: "target-1", synced_property_name: "Backlinks",
+        },
+      } },
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: "validation_error" } });
+    expect(notionStub.dataSources.update).not.toHaveBeenCalled();
+  });
+
   it("rejects the trash fields with a self-healing envelope pointing to delete_data_source", async () => {
     const res = await dispatch("update_data_source", {
       data_source_id: "ds-1",
@@ -970,6 +1014,44 @@ describe("create_database uses initial_data_source shape", () => {
     expect((call.initial_data_source as { properties: unknown }).properties).toEqual({
       Name: { type: "title", title: {} },
     });
+  });
+
+  it("forwards reciprocal relation intent in the initial data-source payload", async () => {
+    notionStub.databases.create.mockResolvedValue({
+      id: "db-new", title: [{ plain_text: "Cases" }], properties: {},
+    });
+    const relation = {
+      type: "relation",
+      relation: {
+        data_source_id: "target-1",
+        type: "dual_property",
+        dual_property: { synced_property_name: "Backlinks" },
+      },
+    };
+    vi.stubEnv("NOTION_ALLOWED_RECIPROCAL_TARGETS", "target-1");
+    const res = await dispatch("create_database", {
+      parent: { type: "page_id", page_id: "p-1" },
+      title: "Cases",
+      properties: { Name: { type: "title", title: {} }, Connections: relation },
+    }).finally(() => vi.unstubAllEnvs());
+    expect(res).toMatchObject({ ok: true });
+    expect(notionStub.databases.create.mock.calls[0][0]).toMatchObject({
+      initial_data_source: { properties: { Connections: relation } },
+    });
+  });
+
+  it("rejects missing reciprocal mode before database creation", async () => {
+    const res = await dispatch("create_database", {
+      parent: { type: "page_id", page_id: "p-1" },
+      title: "Cases", properties: {
+        Name: { type: "title", title: {} },
+        Connections: { type: "relation", relation: {
+          data_source_id: "target-1", dual_property: { synced_property_name: "Backlinks" }
+        } }
+      },
+    });
+    expect(res).toMatchObject({ ok: false, error: { code: "validation_error" } });
+    expect(notionStub.databases.create).not.toHaveBeenCalled();
   });
 
   it("rejects a one-character unique_id prefix locally rather than round-tripping to Notion", async () => {

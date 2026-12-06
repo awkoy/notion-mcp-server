@@ -7,8 +7,9 @@ import { slimDataSource, slimSyncMetadata } from "../utils/slim.js";
 import { DATABASE_PROPERTY_SCHEMA } from "../schema/database.js";
 import { asSdk, type UpdateDataSourceBody } from "../utils/notion-types.js";
 import { notionId } from "../schema/id.js";
-import { forgetDataSourceSchema, rememberDataSourceSchema } from "../services/schema-cache.js";
+import { forgetDataSourceSchema, forgetReciprocalRelationTargets, rememberDataSourceSchema } from "../services/schema-cache.js";
 import { destructiveGroupBlocked } from "./access.js";
+import { reciprocalTargetAccessError } from "./reciprocal-access.js";
 
 const VERBOSE = z.boolean().optional();
 
@@ -153,7 +154,7 @@ register({
   name: "update_data_source",
   access: "write",
   domain: "data_sources",
-  description: "Update a data source's schema (properties, title, icon). For database-level metadata use update_database. To trash or restore a data source use delete_data_source.",
+  description: "Update a data source's schema (properties, title, icon). For database-level metadata use update_database. To trash or restore a data source use delete_data_source. Reciprocal relation creation can also modify a separate, existing target data source and requires permission to change it.",
   batchable: true,
   schema: UpdateDataSourceParams,
   // A null property deletes the column with its values on every page — the
@@ -210,6 +211,8 @@ register({
         },
       };
     }
+    const reciprocalError = reciprocalTargetAccessError(properties);
+    if (reciprocalError) return { ok: false, error: reciprocalError };
     const notion = await getClient();
     const body = {
       data_source_id,
@@ -217,7 +220,11 @@ register({
       ...(properties !== undefined ? { properties } : {}),
       ...(icon !== undefined ? { icon } : {}),
     };
-    const response = await notion.dataSources.update(asSdk<UpdateDataSourceBody>(body));
+    const response = await notion.dataSources.update(asSdk<UpdateDataSourceBody>(body))
+      .finally(() => {
+        forgetDataSourceSchema(data_source_id);
+        forgetReciprocalRelationTargets(properties);
+      });
     // The property schema may just have changed; the write and filter paths
     // read it from the cache.
     if (response && isFullDataSource(response)) rememberDataSourceSchema(response);

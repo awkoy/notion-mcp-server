@@ -61,6 +61,18 @@ export function forgetDataSourceSchema(dataSourceId: string): void {
   cache.delete(dataSourceId);
 }
 
+/** A reciprocal relation can mutate the target schema even if the write response is lost. */
+export function forgetReciprocalRelationTargets(properties: unknown): void {
+  if (!properties || typeof properties !== "object") return;
+  for (const value of Object.values(properties)) {
+    if (!value || typeof value !== "object" || value.type !== "relation") continue;
+    const relation = value.relation;
+    if (relation?.type === "dual_property" && typeof relation.data_source_id === "string") {
+      forgetDataSourceSchema(relation.data_source_id);
+    }
+  }
+}
+
 export function clearSchemaCache(): void {
   cache.clear();
 }

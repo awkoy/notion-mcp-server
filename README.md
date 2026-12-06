@@ -136,6 +136,7 @@ Both go in the same `NOTION_TOKEN` env var; only where you get them differs.
 | `NOTION_PAGE_ID` | — | — | Default parent for `create_page` / `create_database` when no `parent` is passed (page URL or id) |
 | `NOTION_RATE_LIMIT` | — | `3` | Requests per second (Notion's documented limit) |
 | `NOTION_READ_ONLY` | — | — | `true` disables every write operation |
+| `NOTION_ALLOWED_RECIPROCAL_TARGETS` | — | — | Comma-separated exact data source IDs allowed for implicit reciprocal relation writes; empty denies reciprocal creation. Requires `update_data_source` permission. |
 | `NOTION_ALLOWED_OPERATIONS` / `NOTION_BLOCKED_OPERATIONS` | — | — | Allowlist / blocklist of operations, see [Restricting operations](#restricting-operations) |
 | `NOTION_CONFIRM_DESTRUCTIVE` | — | — | `true` asks you before a destructive operation runs |
 | `NOTION_UPLOAD_ROOT` | — | — | Directory `upload_file`'s local `path` source is confined to (`/` for no limit). Unset: refused over HTTP, dot-named paths and system and app-data folders refused over stdio, see [Files](#files) |

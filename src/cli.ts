@@ -62,6 +62,7 @@ Environment:
   NOTION_PAGE_ID             default parent for create_page / create_database (URL or id)
   NOTION_RATE_LIMIT          requests per second for the shared limiter (default 3)
   NOTION_READ_ONLY           true/1/yes disables every write operation
+  NOTION_ALLOWED_RECIPROCAL_TARGETS  comma-separated exact data source IDs for reciprocal relation writes
   NOTION_ALLOWED_OPERATIONS  comma-separated allowlist of operations or group presets
   NOTION_BLOCKED_OPERATIONS  comma-separated blocklist (same vocabulary); wins over the allowlist
   NOTION_CONFIRM_DESTRUCTIVE true/1 asks you to confirm each destructive operation (MCP elicitation)
