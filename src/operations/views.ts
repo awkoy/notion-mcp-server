@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { isFullDatabase } from "../utils/notion-sdk-runtime.js";
 import { getClient } from "../services/notion.js";
+import { clientAuthorizationPartition } from "../services/client-partition.js";
 import { register } from "./registry.js";
 import type { OperationResult } from "./types.js";
 import { tryHandler } from "../utils/handler.js";
@@ -324,8 +325,11 @@ function normalizedViewConfiguration(configuration: unknown, aliases: Map<string
 function projectRequestedShape(saved: unknown, requested: unknown): unknown {
   if (Array.isArray(requested)) {
     if (!Array.isArray(saved)) return saved;
-    return saved.map((item, i) => i < requested.length
-      ? projectRequestedShape(item, requested[i]) : item);
+    // Configuration arrays are ordered, caller-controlled values (including
+    // chart reference lines). Ignore provider-added object keys within items,
+    // not additional/reordered/duplicate items without evidence they are defaults.
+    if (saved.length !== requested.length) return saved;
+    return saved.map((item, i) => projectRequestedShape(item, requested[i]));
   }
   if (requested !== null && typeof requested === "object" && !Array.isArray(requested)) {
     if (!saved || typeof saved !== "object" || Array.isArray(saved)) return saved;
@@ -574,7 +578,16 @@ register({
 const dashboardWrites = new Map<string, Promise<void>>();
 // A completed create whose membership readback lagged must not be retried as
 // a fresh create in this process. Keep the ID until a later read confirms it.
-const pendingDashboardWidgetIds = new Map<string, string>();
+const pendingWidgetsByAuthorization = new Map<string | symbol, Map<string, string>>();
+function pendingWidgetsFor(client: object): Map<string, string> {
+  const partition = clientAuthorizationPartition(client);
+  let pending = pendingWidgetsByAuthorization.get(partition);
+  if (!pending) {
+    pending = new Map();
+    pendingWidgetsByAuthorization.set(partition, pending);
+  }
+  return pending;
+}
 
 function serializeDashboardWrite<T>(viewId: string, run: () => Promise<T>): Promise<T> {
   const previous = dashboardWrites.get(viewId) ?? Promise.resolve();
@@ -823,7 +836,20 @@ register({
         sameName[0].type !== type || sameName[0].data_source_id !== data_source_id
       ))) return { ok: false, error: conflictError };
 
-    const pendingKey = JSON.stringify([view_id, name]);
+    const pendingDashboardWidgetIds = pendingWidgetsFor(notion);
+    const pendingKey = JSON.stringify([view_id, name, data_source_id]);
+    // Same-name uniqueness is dashboard-wide within one authorization scope.
+    // A hidden create for another source must not expose its ID or permit a
+    // duplicate widget while membership readback is still uncertain.
+    const otherSourcePending = [...pendingDashboardWidgetIds.keys()].some((key) => {
+      const [dashboardId, widgetName, sourceId] = JSON.parse(key);
+      return dashboardId === view_id && widgetName === name && sourceId !== data_source_id;
+    });
+    if (otherSourcePending) return { ok: false, error: {
+      code: "dashboard_widget_verification_pending",
+      message: "A same-name widget creation for another data source is not yet verified.",
+      fix: "Reconcile the earlier creation before creating another same-name widget.",
+    } };
     const pendingId = pendingDashboardWidgetIds.get(pendingKey);
     const pendingError: OpError | undefined = pendingId ? {
       code: "dashboard_widget_verification_pending",

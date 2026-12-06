@@ -4,6 +4,7 @@ import type { RequestInfo, RequestInit, Response } from "node-fetch";
 import { HttpsProxyAgent } from "https-proxy-agent";
 import { Readable } from "node:stream";
 import { authProvider } from "./auth.js";
+import { bindClientAuthorization } from "./client-partition.js";
 import { currentCall, markWrite } from "./call-context.js";
 import { rateLimiter } from "../dispatch/rate-limit.js";
 import { requestRetryOpts, withRetry } from "../dispatch/retry.js";
@@ -124,6 +125,7 @@ export async function getClient(): Promise<Client> {
       // SDK's own retries would stack under it and skip the rate limiter.
       retry: false,
     });
+    bindClientAuthorization(fresh, token);
     cachedClient = fresh;
     cachedToken = token;
     return fresh;
