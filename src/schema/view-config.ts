@@ -233,7 +233,7 @@ export const TIMELINE_VIEW_CONFIG_SCHEMA = z.looseObject({
   show_table: z.boolean().nullable().optional(),
   table_properties: z.array(VIEW_PROPERTY_CONFIG_SCHEMA).max(100).nullable().optional(),
   preference: z
-    .object({
+    .looseObject({
       zoom_level: z.enum([
         "hours",
         "day",
@@ -332,7 +332,7 @@ export const CHART_VIEW_CONFIG_SCHEMA = z
     // value/y_axis aggregation. Do not impose an API rule that is not there.
   });
 
-export const VIEW_CONFIGURATION_SCHEMA = z
+const TYPED_VIEW_CONFIGURATION_SCHEMA = z
   .discriminatedUnion("type", [
     TABLE_VIEW_CONFIG_SCHEMA,
     BOARD_VIEW_CONFIG_SCHEMA,
@@ -347,3 +347,10 @@ export const VIEW_CONFIGURATION_SCHEMA = z
   .describe(
     "Typed Notion view configuration matching `type` (table, board, calendar, timeline, gallery, list, map, form, chart)."
   );
+
+// Explicit discriminators must pass the typed schema. Old clients may send
+// opaque configuration objects without a discriminator; preserve them intact.
+export const VIEW_CONFIGURATION_SCHEMA = z.union([
+  TYPED_VIEW_CONFIGURATION_SCHEMA,
+  z.looseObject({ type: z.never().optional() }),
+]).describe("Typed view configuration or legacy object without a type discriminator.");

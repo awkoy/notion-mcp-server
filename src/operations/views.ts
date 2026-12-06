@@ -563,7 +563,7 @@ register({
         fix: `Pass \`configuration\` with ${REQUIRES_CONFIG[type]}.`,
       } };
     }
-    if (configuration !== undefined && configuration.type !== type) {
+    if (configuration !== undefined && configuration.type !== undefined && configuration.type !== type) {
       return { ok: false, error: {
         code: "configuration_type_mismatch",
         message: `View type is "${type}", but configuration.type is "${configuration.type}".`,
@@ -666,7 +666,7 @@ register({
       code: "missing_view_config", message: `A ${type} widget needs configuration.`,
       fix: `Pass configuration with ${REQUIRES_CONFIG[type]}.`,
     } };
-    if (configuration !== undefined && configuration.type !== type) return { ok: false, error: {
+    if (configuration !== undefined && configuration.type !== undefined && configuration.type !== type) return { ok: false, error: {
       code: "configuration_type_mismatch",
       message: `Widget type is "${type}", but configuration.type is "${configuration.type}".`,
       fix: `Set configuration.type to "${type}" or match the widget view type.`,
@@ -841,7 +841,7 @@ register({
           fix: "Inspect get_view(verbose:true) before updating configuration.",
         } };
       }
-      if (targetType !== configuration.type) {
+      if (configuration.type !== undefined && targetType !== configuration.type) {
         return { ok: false, error: {
           code: "configuration_type_mismatch",
           message: `Existing view type is "${targetType}", but configuration.type is "${configuration.type}".`,

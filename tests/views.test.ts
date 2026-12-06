@@ -443,6 +443,31 @@ describe("delete_view", () => {
 // ────────────────────────────────────────────────────────────────────────
 
 describe("typed view and advanced chart configuration", () => {
+  it("preserves forward-compatible nested timeline preference fields on create_view", async () => {
+    notionStub.views.create.mockResolvedValue({
+      object: "view", id: "v-timeline", name: "Timeline", type: "timeline",
+    });
+    const configuration = {
+      type: "timeline",
+      date_property_id: "date-prop",
+      preference: {
+        zoom_level: "week",
+        future_provider_zoom_hint: "keep",
+      },
+    };
+    const result = await dispatch("create_view", {
+      database_id: "db-1",
+      data_source_id: "ds-1",
+      name: "Timeline",
+      type: "timeline",
+      configuration,
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(notionStub.views.create).toHaveBeenCalledWith(
+      expect.objectContaining({ configuration })
+    );
+  });
+
   it("accepts rich chart configuration with stacked series, reference lines, axes, and donut/number configs", async () => {
     notionStub.views.create.mockImplementation(async (args) => {
       calls.push({ method: "views.create", args });
@@ -669,5 +694,43 @@ describe("typed view and advanced chart configuration", () => {
       view_id: "v-donut",
       configuration: { type: "chart", chart_type: "donut", donut_labels: "name_and_value" },
     });
+  });
+});
+
+describe("owner red PR164 legacy compatibility", () => {
+  it("forwards discriminator-free legacy chart fields without inventing a type", async () => {
+    notionStub.views.create.mockResolvedValue({object:"view",id:"v-legacy",type:"chart"});
+    const legacy={chart_type:"donut",x_axis_property_id:"prop-x",y_axis_property_id:"prop-y",colour_theme:"blue"};
+    const result=await dispatch("create_view",{database_id:"db-1",data_source_id:"ds-1",name:"Legacy",type:"chart",configuration:legacy});
+    expect(result).toMatchObject({ok:true});
+    expect(notionStub.views.create.mock.calls[0][0]).toMatchObject({configuration:legacy});
+    expect(notionStub.views.create.mock.calls[0][0].configuration).not.toHaveProperty("type");
+  });
+  it("returns actual Notion object-not-found for legacy update", async () => {
+    notionStub.views.retrieve.mockRejectedValue(Object.assign(Object.create(APIResponseError.prototype),{code:"object_not_found",status:404,message:"View not found"}));
+    const result=await dispatch("update_view",{view_id:"missing-view",configuration:{chart_type:"donut",colour_theme:"blue"}});
+    expect(result).toMatchObject({ok:false,error:{code:"object_not_found"}});
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("owner green PR164 compatibility boundaries", () => {
+  it("preserves legacy readback fields on update", async () => {
+    const legacy={chart_type:"donut",colour_theme:"blue",extension:{value:1}};
+    notionStub.views.retrieve.mockResolvedValue({object:"view",id:"v-legacy",type:"chart",configuration:legacy});
+    notionStub.views.update.mockResolvedValue({object:"view",id:"v-legacy",type:"chart"});
+    const r=await dispatch("update_view",{view_id:"v-legacy",configuration:legacy});
+    expect(r).toMatchObject({ok:true});
+    expect(notionStub.views.update.mock.calls[0][0].configuration).toEqual(legacy);
+  });
+  it("does not let explicitly malformed typed config fall back to legacy", async () => {
+    const r=await dispatch("create_view",{database_id:"db-1",data_source_id:"ds-1",name:"Bad",type:"chart",configuration:{type:"chart",chart_type:"not-a-chart"}});
+    expect(r).toMatchObject({ok:false});
+    expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+  it("rejects unsupported explicit discriminator", async () => {
+    const r=await dispatch("create_view",{database_id:"db-1",data_source_id:"ds-1",name:"Bad",type:"chart",configuration:{type:"bogus",chart_type:"donut"}});
+    expect(r).toMatchObject({ok:false});
+    expect(notionStub.views.create).not.toHaveBeenCalled();
   });
 });
