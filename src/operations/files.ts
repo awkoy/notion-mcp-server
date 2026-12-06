@@ -8,6 +8,7 @@ import { getActiveTransport } from "../config/http.js";
 import { register } from "./registry.js";
 import { destructiveGroupBlocked } from "./access.js";
 import { tryHandler } from "../utils/handler.js";
+import { APIResponseError } from "../utils/notion-sdk-runtime.js";
 import { readCapped } from "../utils/read-capped.js";
 import { dotSegment, sensitiveZones, zoneOf, type Zone } from "../utils/upload-paths.js";
 import { slimFileUpload, slimList } from "../utils/slim.js";
@@ -546,7 +547,7 @@ register({
   access: "write",
   domain: "files",
   description:
-    "Upload a file via Notion's file_uploads API. Handles single-part (one create + one send) and multi-part (create + N sends + complete) transparently.\n\nSource shapes:\n  • Local path:   `source: { type: \"path\", path: \"/abs/or/~/file.pdf\" }` (server reads the file directly — preferred for local files; filename is derived from the path if omitted). Confined to NOTION_UPLOAD_ROOT when it is set. Without it, refused over the HTTP transport, and over stdio refused for paths through a dot-named file or directory (~/.ssh, .env) or under system and app-data folders (/proc, /dev, ~/Library, %APPDATA%).\n  • Base64 bytes: `source: { type: \"base64\", data: \"<b64 string>\" }`\n  • Public URL:   `source: { type: \"url\", url: \"https://example.com/file.pdf\" }` (the server fetches it: http(s) only, public addresses only, redirects checked the same way, time-limited).\n\n`mode` is picked from the size when omitted: \"single\" up to 20 MiB, \"multi\" above. Files over NOTION_UPLOAD_MAX_BYTES (default 1 GiB) are refused before they are read; Notion's own limit is 5 MiB per file on free workspaces and 5 GiB on paid.\n\n`content_type` defaults to the type for the filename's extension; an extension the server does not know is sent as application/octet-stream and Notion resolves it from the filename.\n\nPass `attach_to` to place the file on a page in the same call — without it the result is only a file_upload_id. `attach_to.attach_as` supports 'auto' (MIME-based), 'file' (ordinary attachment), and 'embed' (Notion-hosted HTML). URL sources cannot be embedded; use a reviewed path or base64 source.\n  • `attach_to: { block_id: \"<page-or-block-id>\", caption?: \"...\", position?: \"start\"|\"end\", after?: \"<block-id>\" }` — same placement fields as append_blocks.\n  • The block type follows the content type: image/* → image, video/* → video, audio/* → audio, application/pdf → pdf, anything else (CAD and 3D included) → file.\n  • The result then carries `block_id` and `block_type` next to `file_upload_id`. If the append fails after the upload, the error names the file_upload_id so it can be placed with append_blocks instead of re-uploaded.\n\nExample: `{ source: { type: \"path\", path: \"~/Desktop/chart.png\" }, attach_to: { block_id: \"<page-id>\", caption: \"Q3 revenue\" } }`",
+    "Upload a file via Notion's file_uploads API. Handles single-part (one create + one send) and multi-part (create + N sends + complete) transparently.\n\nSource shapes:\n  • Local path:   `source: { type: \"path\", path: \"/abs/or/~/file.pdf\" }` (server reads the file directly — preferred for local files; filename is derived from the path if omitted). Confined to NOTION_UPLOAD_ROOT when it is set. Without it, refused over the HTTP transport, and over stdio refused for paths through a dot-named file or directory (~/.ssh, .env) or under system and app-data folders (/proc, /dev, ~/Library, %APPDATA%).\n  • Base64 bytes: `source: { type: \"base64\", data: \"<b64 string>\" }`\n  • Public URL:   `source: { type: \"url\", url: \"https://example.com/file.pdf\" }` (the server fetches it: http(s) only, public addresses only, redirects checked the same way, time-limited).\n\n`mode` is picked from the size when omitted: \"single\" up to 20 MiB, \"multi\" above. Files over NOTION_UPLOAD_MAX_BYTES (default 1 GiB) are refused before they are read; Notion's own limit is 5 MiB per file on free workspaces and 5 GiB on paid.\n\n`content_type` defaults to the type for the filename's extension; an extension the server does not know is sent as application/octet-stream and Notion resolves it from the filename.\n\nPass `attach_to` to place the file on a page in the same call — without it the result is only a file_upload_id. `attach_to.attach_as` supports 'auto' (MIME-based), 'file' (ordinary attachment), and 'embed' (Notion-hosted HTML). URL sources cannot be embedded; use a reviewed path or base64 source.\n  • `attach_to: { block_id: \"<page-or-block-id>\", caption?: \"...\", position?: \"start\"|\"end\", after?: \"<block-id>\" }` — same placement fields as append_blocks.\n  • The block type follows the content type: image/* → image, video/* → video, audio/* → audio, application/pdf → pdf, anything else (CAD and 3D included) → file.\n  • The result then carries `block_id` and `block_type` next to `file_upload_id`. If the append is definitively rejected, the error retains file_upload_id for a corrected attachment. If the append outcome is uncertain or lacks a block ID, attach_outcome_unknown requires native child-block reconciliation before any retry; never re-upload or blindly append again.\n\nExample: `{ source: { type: \"path\", path: \"~/Desktop/chart.png\" }, attach_to: { block_id: \"<page-id>\", caption: \"Q3 revenue\" } }`",
   batchable: false,
   schema: UploadFileParams,
   example: {
@@ -717,14 +718,38 @@ async function uploadFile({
       );
       // Notion returns just the new block for end/after, but the full child
       // set for position "start" — the new block comes first either way.
+      const blockId = appended.results?.[0]?.id;
+      if (typeof blockId !== "string" || !blockId.trim()) return {
+        ok: false,
+        error: {
+          code: "attach_outcome_unknown",
+          message: `Upload ${uploaded.id} completed and append returned without a verified block ID for ${attach_to.block_id}. The attachment may already exist.`,
+          fix: `Do not append again and do not re-upload. Inspect child blocks of ${attach_to.block_id} and reconcile exact file_upload_id ${uploaded.id}; hold if no authoritative identity can be proved.`,
+        },
+      };
       return {
         ok: true,
-        data: { ...data, block_id: appended.results[0]?.id, block_type: kind },
+        data: { ...data, block_id: blockId, block_type: kind },
       };
     } catch (err) {
-      // The upload itself succeeded and its id is still usable. A thrown
-      // error would hide that, and the caller would upload the same bytes
-      // again to get an id it already has.
+      // The upload is complete. A disconnected append may have committed
+      // its block before its response was lost. Never suggest replay until
+      // exact native child-block readback establishes the outcome.
+      const status = (err as { status?: unknown } | null)?.status;
+      const definiteRejection = err instanceof APIResponseError &&
+        typeof status === "number" &&
+        ((status >= 400 && status < 500 && status !== 408 && status !== 409) ||
+         status === 529);
+      if (!definiteRejection) return {
+        ok: false,
+        error: {
+          code: "attach_outcome_unknown",
+          message: `Upload ${uploaded.id} completed, but appending its ${kind} block to ${attach_to.block_id} has an unknown outcome. The block may already exist.`,
+          fix: `Do not append again and do not re-upload. Inspect all child blocks of ${attach_to.block_id}, including pagination, and reconcile an existing ${kind} block with exact file_upload_id ${uploaded.id}. If that identity cannot be proved, keep attachment on HOLD; no rollback or retry-safety is claimed.`,
+        },
+      };
+      // A definitive Notion 4xx refusal means the append was rejected.
+      // Retain the uploaded id for a corrected, explicitly authorized call.
       const reason = err instanceof Error ? err.message : String(err);
       return {
         ok: false,

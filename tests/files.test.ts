@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { HttpsProxyAgent } from "https-proxy-agent";
+import { APIResponseError } from "../src/utils/notion-sdk-runtime.js";
 import {
   chmodSync,
   mkdirSync,
@@ -1765,11 +1766,52 @@ describe("upload_file (attach_to)", () => {
     expect(notionStub.blocks.children.append).toHaveBeenCalledTimes(1);
   });
 
+  it("never reports success when append returns no new block ID", async () => {
+    notionStub.fileUploads.send.mockResolvedValue({
+      id: "fu-att", status: "uploaded", content_type: "text/html",
+    });
+    notionStub.blocks.children.append.mockResolvedValueOnce({ results: [] });
+    const result = await dispatch("upload_file", {
+      filename: "dashboard.htm", source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(result).toMatchObject({
+      ok: false, error: {
+        code: "attach_outcome_unknown",
+        message: expect.stringContaining("fu-att"),
+      },
+    });
+    expect(notionStub.blocks.children.append).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds a potentially committed embed append without instructing duplicate attachment", async () => {
+    notionStub.fileUploads.send.mockResolvedValue({
+      id: "fu-att", status: "uploaded", content_type: "text/html",
+    });
+    notionStub.blocks.children.append.mockRejectedValueOnce(new Error("socket closed after commit"));
+    const res = await dispatch("upload_file", {
+      filename: "dashboard.htm", source,
+      attach_to: { block_id: PAGE, attach_as: "embed" },
+    });
+    expect(res).toMatchObject({
+      ok: false,
+      error: {
+        code: "attach_outcome_unknown",
+        message: expect.stringContaining("fu-att"),
+        fix: expect.stringContaining("Do not append"),
+      },
+    });
+    expect(notionStub.fileUploads.create).toHaveBeenCalledTimes(1);
+    expect(notionStub.blocks.children.append).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves file_upload_id and embed recovery snippet when embed attachment fails", async () => {
     notionStub.fileUploads.send.mockResolvedValue({
       id: "fu-att", status: "uploaded", content_type: "text/html",
     });
-    notionStub.blocks.children.append.mockRejectedValueOnce(new Error("append rejected"));
+    notionStub.blocks.children.append.mockRejectedValueOnce(Object.assign(Object.create(APIResponseError.prototype), {
+      message: "append rejected", status: 400, code: "validation_error",
+    }));
     const res = await dispatch("upload_file", {
       filename: "dashboard.htm",
       source,
@@ -1858,7 +1900,9 @@ describe("upload_file (attach_to)", () => {
   });
 
   it("keeps the file_upload_id in the error when the append fails", async () => {
-    notionStub.blocks.children.append.mockRejectedValue(new Error("Could not find block"));
+    notionStub.blocks.children.append.mockRejectedValue(Object.assign(Object.create(APIResponseError.prototype), {
+      message: "Could not find block", status: 404, code: "object_not_found",
+    }));
     const res = await dispatch("upload_file", {
       filename: "a.png",
       source,
