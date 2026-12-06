@@ -7,7 +7,7 @@ import { slimDataSource, slimSyncMetadata } from "../utils/slim.js";
 import { DATABASE_PROPERTY_SCHEMA } from "../schema/database.js";
 import { asSdk, type UpdateDataSourceBody } from "../utils/notion-types.js";
 import { notionId } from "../schema/id.js";
-import { forgetDataSourceSchema, rememberDataSourceSchema } from "../services/schema-cache.js";
+import { forgetDataSourceSchema, forgetReciprocalRelationTargets, rememberDataSourceSchema } from "../services/schema-cache.js";
 import { destructiveGroupBlocked } from "./access.js";
 
 const VERBOSE = z.boolean().optional();
@@ -217,7 +217,8 @@ register({
       ...(properties !== undefined ? { properties } : {}),
       ...(icon !== undefined ? { icon } : {}),
     };
-    const response = await notion.dataSources.update(asSdk<UpdateDataSourceBody>(body));
+    const response = await notion.dataSources.update(asSdk<UpdateDataSourceBody>(body))
+      .finally(() => forgetReciprocalRelationTargets(properties));
     // The property schema may just have changed; the write and filter paths
     // read it from the cache.
     if (response && isFullDataSource(response)) rememberDataSourceSchema(response);

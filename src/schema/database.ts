@@ -177,6 +177,11 @@ const RELATION_CONFIG_INNER = z
         synced_property_name: z.string().optional(),
         synced_property_id: z.string().optional(),
       })
+      .superRefine((value, ctx) => {
+        if (value.synced_property_name !== undefined && value.synced_property_id !== undefined)
+          ctx.addIssue({ code: "custom",
+            message: "Choose either synced_property_name or synced_property_id, not both." });
+      })
       .optional()
       .describe("Reciprocal dual-property relation configuration."),
   })
@@ -191,6 +196,13 @@ const RELATION_CONFIG_INNER = z
       ctx.addIssue({
         code: "custom",
         message: "Pass either single_property or dual_property, not both.",
+      });
+    }
+    if (rel.dual_property !== undefined && rel.type !== "dual_property") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["type"],
+        message: "dual_property requires explicit type='dual_property'.",
       });
     }
     if (rel.type === "single_property" && rel.dual_property !== undefined) {
@@ -284,6 +296,12 @@ export const ROLLUP_DB_PROPERTY_SCHEMA = z.object({
       function: ROLLUP_FUNCTION.describe("Rollup function"),
     })
     .superRefine((r, ctx) => {
+      if (r.relation_property_name !== undefined && r.relation_property_id !== undefined)
+        ctx.addIssue({ code: "custom",
+          message: "Provide one relation selector: name or ID, not both." });
+      if (r.rollup_property_name !== undefined && r.rollup_property_id !== undefined)
+        ctx.addIssue({ code: "custom",
+          message: "Provide one rollup target selector: name or ID, not both." });
       if (!r.relation_property_name && !r.relation_property_id) {
         ctx.addIssue({
           code: "custom",
