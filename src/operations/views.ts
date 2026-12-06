@@ -295,9 +295,18 @@ function canonicalViewSorts(
   if (!Array.isArray(sorts)) return stableStringify(sorts);
   // Notion accepts timestamp sorts but does not persist them on the view.
   // Treat them as ephemeral rather than reporting false drift on rerun.
-  const persistentSorts = sorts.filter((sort) =>
-    !sort || typeof sort !== "object" || Array.isArray(sort) ||
-    !("timestamp" in sort));
+  const persistentSorts = sorts.filter((sort) => {
+    if (!sort || typeof sort !== "object" || Array.isArray(sort)) return true;
+    const entry = sort as Record<string, unknown>;
+    // Only discard a well-formed timestamp-only selector. Unknown or mixed
+    // readback is evidence of drift, not proof that the sort was ephemeral.
+    return !(
+      Object.keys(entry).length === 2 &&
+      Object.hasOwn(entry, "timestamp") && Object.hasOwn(entry, "direction") &&
+      (entry.timestamp === "created_time" || entry.timestamp === "last_edited_time") &&
+      (entry.direction === "ascending" || entry.direction === "descending")
+    );
+  });
   if (persistentSorts.length === 0) return stableStringify(null);
   return stableStringify(normalizePropertySelectors(persistentSorts, aliases, new Set(["property"])));
 }

@@ -644,6 +644,31 @@ describe("ensure_dashboard_widget", () => {
     expect(stub.views.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { timestamp: "created_time", property: "Due", direction: "descending" },
+    { timestamp: "unsupported_time", direction: "descending" },
+    { timestamp: "created_time", direction: "sideways" },
+  ])("does not discard malformed saved timestamp sorts: %j", async (savedSort) => {
+    const dashId = "dash-malformed-timestamp";
+    stub.dataSources.retrieve.mockResolvedValue({
+      id: "source-1", properties: { Due: { id: "due-id", type: "date" } },
+    });
+    stub.views.retrieve.mockImplementation(async ({ view_id }) =>
+      view_id === dashId
+        ? { ...dashboard([]), id: dashId, configuration: { rows: [{ widgets: [{ view_id: "w-malformed-ts" }] }] } }
+        : { id: "w-malformed-ts", name: "Open Items", type: "table",
+            data_source_id: "source-1", dashboard_view_id: dashId,
+            filter: null, sorts: [savedSort] }
+    );
+    const result = await dispatch("ensure_dashboard_widget", {
+      ...request, view_id: dashId, sorts: [],
+    });
+    expect(result).toMatchObject({ ok: false, error: {
+      code: "dashboard_widget_conflict", message: expect.stringContaining("sorts"),
+    } });
+    expect(stub.views.create).not.toHaveBeenCalled();
+  });
+
   it("ignores server-added nested config defaults but detects changed caller keys", async () => {
     const dashId = "dash-config-defaults";
     stub.dataSources.retrieve.mockResolvedValue({ id: "source-1", properties: {
