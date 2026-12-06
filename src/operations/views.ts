@@ -687,8 +687,7 @@ register({
       // native error; network loss and 5xx may happen after page mutation.
       const status = (error as { status?: unknown } | null)?.status;
       if (error instanceof APIResponseError && typeof status === "number" &&
-          ((status >= 400 && status < 500 && status !== 408 && status !== 409) ||
-           status === 529)) throw error;
+          status >= 400 && status < 500 && status !== 408 && status !== 409) throw error;
       const parentPage = create_database.parent.page_id;
       return { ok: false, error: {
         code: "linked_database_outcome_unknown",
