@@ -1,18 +1,12 @@
 import { z } from "zod";
+import { PUBLIC_HTTPS_URL_SCHEMA } from "./public-https-url.js";
 
 /** Writable page covers are external HTTPS images or already uploaded files. */
 export const PAGE_COVER_SCHEMA = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("external"),
     external: z.strictObject({
-      url: z.url({ protocol: /^https$/ }).refine((value) => {
-        try {
-          const url = new URL(value);
-          return !url.username && !url.password;
-        } catch {
-          return false;
-        }
-      }, { message: "Cover URL must not contain credentials." }),
+      url: PUBLIC_HTTPS_URL_SCHEMA.describe("Public HTTPS URL of the cover image, without credentials."),
     }),
   }),
   z.strictObject({

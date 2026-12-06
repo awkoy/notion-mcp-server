@@ -1,6 +1,7 @@
 import { EmojiRequest } from "../types/emoji.js";
 import { z } from "zod";
 import { notionId } from "./id.js";
+import { PUBLIC_HTTPS_URL_SCHEMA } from "./public-https-url.js";
 
 export const NOTION_ICON_COLORS = [
   "gray",
@@ -46,7 +47,7 @@ export const NOTION_ICON_OBJECT_SCHEMA = z.strictObject({
 export const EXTERNAL_ICON_SCHEMA = z.strictObject({
   type: z.literal("external"),
   external: z.strictObject({
-    url: z.url({ protocol: /^https$/ }).describe("Public HTTPS URL of the icon image."),
+    url: PUBLIC_HTTPS_URL_SCHEMA.describe("Public HTTPS URL of the icon image, without credentials."),
   }),
 });
 
