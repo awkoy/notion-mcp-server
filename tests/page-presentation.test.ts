@@ -44,6 +44,59 @@ describe("native icons and page presentation parity", () => {
     }
   });
 
+  it("requires HTTPS for external icon URLs", () => {
+    expect(ICON_SCHEMA.safeParse({
+      type: "external", external: { url: "http://example.com/icon.png" }
+    }).success).toBe(false);
+    expect(ICON_SCHEMA.safeParse({
+      type: "external", external: { url: "https://example.com/icon.png" }
+    }).success).toBe(true);
+  });
+
+  it("never forwards read-only custom emoji response metadata on writes", async () => {
+    notionStub.pages.update.mockResolvedValue({
+      object: "page", id: "p-1", parent: { type: "page_id", page_id: "p-root" },
+      properties: {}
+    });
+    const icon = { type: "custom_emoji",
+      custom_emoji: { id: "ce-1", name: "Case", url: "https://example.com/emoji.png" } };
+    const result = await dispatch("update_page", { page_id: "p-1", icon });
+    expect(result).toMatchObject({ ok: true });
+    expect(notionStub.pages.update).toHaveBeenCalledWith(expect.objectContaining({
+      icon: { type: "custom_emoji", custom_emoji: { id: "ce-1" } }
+    }));
+    expect(notionStub.pages.update.mock.calls[0][0].icon.custom_emoji).toEqual({ id: "ce-1" });
+  });
+
+  it.each([
+    { markdown: "Hello" },
+    { children: [{ type: "paragraph", paragraph: { rich_text: [{ type: "text", text: { content: "Hello" } }] } }] },
+  ])("treats explicit template none as no template and preserves body: %j", async (body) => {
+    notionStub.pages.create.mockResolvedValue({
+      object: "page", id: "p-new", url: "https://notion.so/p-new",
+      parent: { type: "page_id", page_id: "p-root" }, properties: {},
+    });
+    const result = await dispatch("create_page", {
+      parent: { type: "page_id", page_id: "p-root" }, title: "New",
+      template: { type: "none" }, ...body,
+    });
+    expect(result.ok).toBe(true);
+    expect(notionStub.pages.create).toHaveBeenCalledTimes(1);
+    const sent = notionStub.pages.create.mock.calls[0][0];
+    expect(sent).not.toHaveProperty("template");
+    expect(sent.children).toHaveLength(1);
+    expect(sent.children[0].paragraph.rich_text[0].text.content).toBe("Hello");
+  });
+
+  it.each(["none", "default"] as const)("rejects conflicting template ID with %s", async (type) => {
+    const result = await dispatch("create_page", {
+      parent: { type: "page_id", page_id: "p-root" }, title: "New",
+      template: { type, template_id: "template-1" },
+    });
+    expect(result.ok).toBe(false);
+    expect(notionStub.pages.create).not.toHaveBeenCalled();
+  });
+
   it("updates page icon, cover, lock state, and template via update_page", async () => {
     notionStub.pages.update.mockResolvedValue({
       object: "page",

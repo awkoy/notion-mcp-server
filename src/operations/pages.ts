@@ -146,7 +146,7 @@ const CreatePageParams = z
         timezone: z.string().optional().describe("IANA tz (e.g. 'Asia/Hong_Kong') controlling @now/@today resolution inside the template."),
       })
       .optional()
-      .describe("Create the page from a Notion template. The API forbids `markdown`/`children` alongside a template; only data_source_id parents support templates."),
+      .describe("Apply a Notion template instead of explicit body content. Use type=none for no template; this is equivalent to omitting template."),
     icon: ICON_SCHEMA.nullable().optional(),
     cover: FILE_SCHEMA.nullable().optional(),
     position: z
@@ -167,11 +167,14 @@ const CreatePageParams = z
   .refine((v) => !(v.markdown && v.children), {
     message: "Pass either `markdown` or `children`, not both.",
   })
-  .refine((v) => !(v.template && (v.markdown || v.children)), {
+  .refine((v) => !(v.template && v.template.type !== "none" && (v.markdown || v.children)), {
     message: "Pass either a `template` or body content (`markdown`/`children`), not both — the Notion API rejects children alongside a template.",
   })
   .refine((v) => !(v.template?.type === "template_id" && !v.template.template_id), {
     message: "template.template_id is required when template.type is 'template_id'.",
+  })
+  .refine((v) => !(v.template && v.template.type !== "template_id" && v.template.template_id !== undefined), {
+    message: "template.template_id is only valid when template.type is 'template_id'.",
   });
 
 register({
@@ -262,8 +265,10 @@ register({
     });
     if (!prepared.ok) return prepared;
     const { properties, warnings } = prepared;
-    // A template and explicit body content are mutually exclusive (API rule).
-    const children = params.template
+    // Explicit "none" is the same as omitting a template. Do not send
+    // a template field alongside explicit content in that case.
+    const template = params.template?.type === "none" ? undefined : params.template;
+    const children = template
       ? undefined
       : params.markdown
         ? parseMarkdownToBlocks(params.markdown)
@@ -286,7 +291,7 @@ register({
       parent: rowParent,
       properties,
       ...(inline.length ? { children: inline } : {}),
-      ...(params.template ? { template: params.template } : {}),
+      ...(template ? { template } : {}),
       ...(params.icon !== undefined ? { icon: params.icon } : {}),
       ...(params.cover !== undefined ? { cover: params.cover } : {}),
       ...(params.position !== undefined ? { position: params.position } : {}),
