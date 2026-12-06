@@ -83,6 +83,36 @@ describe("single-read Markdown heading selection", () => {
       .toThrowError(expect.objectContaining({ code: "section_too_large" }));
   });
 
+  it("rejects heading candidates inside containers opened in prior sections", () => {
+    for (const tag of ["callout", "toggle", "details", "table"]) {
+      const markdown = [
+        "## Context", "Prelude <" + tag + ">", "## Decision", "Nested content",
+        "## Next", "</" + tag + ">", "## Outside"
+      ].join("\n");
+      expect(() => select(markdown)).toThrowError(
+        expect.objectContaining({ code: "unsupported_heading_structure" }));
+    }
+  });
+
+  it("rejects fake closing tags inside quoted native-container attributes", () => {
+    const markdown = `## Context\nPrelude <callout title="> </callout>">\n## Decision\nNested content\n## Next\n</callout>\n## Outside`;
+    expect(() => select(markdown)).toThrowError(
+      expect.objectContaining({ code: "unsupported_heading_structure" }));
+  });
+
+  it("does not confuse fenced code tags with native containers", () => {
+    const markdown = "## Context\n~~~html\n<callout>\n~~~\n## Decision\nReal text\n## Next";
+    expect(select(markdown).markdown).toBe("## Decision\nReal text");
+  });
+
+  it("fails closed on malformed content-warning metadata", () => {
+    for (const warnings of [null, "", {}, "message", 7]) {
+      expect(() => selectMarkdownSection(source("## Decision\nText",
+        { content_warnings: warnings }), "Decision")).toThrowError(
+          expect.objectContaining({ code: "incomplete_page" }));
+    }
+  });
+
   it("refuses a native table inside the selected section", () => {
     const markdown = "## Decision\n<table>\n<tr><td>Content</td></tr>\n</table>\n## Next";
     expect(() => select(markdown)).toThrowError(
