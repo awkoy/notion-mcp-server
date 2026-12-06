@@ -19,7 +19,8 @@ const notionStub = {
 
 vi.mock("../src/services/notion.js", () => ({ getClient: async () => notionStub }));
 
-import { initOperations } from "../src/operations/index.js";
+import { initOperations, getOperation } from "../src/operations/index.js";
+import { emitJsonSchema } from "../src/schema/emit.js";
 import { dispatch } from "../src/dispatch/index.js";
 import { APIResponseError } from "../src/utils/notion-sdk-runtime.js";
 
@@ -551,9 +552,8 @@ describe("typed view and advanced chart configuration", () => {
     const config = {
       type: "chart", chart_type: "donut",
       x_axis_property_id: "prop-x", y_axis_property_id: "prop-y",
-      colour_theme: "blue",
-      reference_lines: [{ value: 10, label: "Target", color: "green", dash_style: "dash",
-        provider_extension: "keep" }],
+      color_theme: "blue",
+      reference_lines: [{ value: 10, label: "Target", color: "green", dash_style: "dash" }],
     };
     const result = await dispatch("create_view", {
       database_id: "db-1", data_source_id: "ds-1",
@@ -732,5 +732,47 @@ describe("owner green PR164 compatibility boundaries", () => {
     const r=await dispatch("create_view",{database_id:"db-1",data_source_id:"ds-1",name:"Bad",type:"chart",configuration:{type:"bogus",chart_type:"donut"}});
     expect(r).toMatchObject({ok:false});
     expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("strict chart mutation boundary", () => {
+  it.each([
+    { colour_theme: "blue" },
+    { created_time: "read-only" },
+    { y_axis: { aggregator: "count", typo: true } },
+    { reference_lines: [{ value: 1, label: "x", color: "green", dash_style: "dash", dashstyle: "solid" }] },
+    { x_axis: { type: "select", property_id: "x", sort: { type: "manual", typo: true } } },
+    { stack_by: { type: "formula", property_id: "x", group_by: { type: "checkbox", sort: { type: "manual" }, typo: true } } },
+  ])("rejects unknown typed chart mutation keys %j", async (extra) => {
+    const r = await dispatch("create_view", {
+      database_id: "db-1", data_source_id: "ds-1", name: "Chart", type: "chart",
+      configuration: { type: "chart", chart_type: "donut", ...extra },
+    });
+    expect(r).toMatchObject({ ok: false, error: { code: "validation_error" } });
+    expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+});
+describe("registered MCP chart schema parity", () => {
+  it.each(["create_view","update_view","ensure_dashboard_widget"])("emits closed chart keys on %s", (name) => {
+    const schema = emitJsonSchema(getOperation(name)!.schema) as any;
+    const cfg = schema.$defs?.view_configuration ?? schema.properties.configuration;
+    const typed = cfg.anyOf[0];
+    const chart = (typed.oneOf ?? typed.anyOf).find((v: any) => v.properties?.type?.const === "chart");
+    expect(chart.additionalProperties).toBe(false);
+    expect(chart.required).toEqual(expect.arrayContaining(["type","chart_type"]));
+    expect(chart.properties.chart_type.enum).toContain("donut");
+    expect(cfg.anyOf[1].properties.type).toEqual({not:{}});
+    const walk = (node: any) => {
+      if (!node || typeof node !== "object") return;
+      if (node.type === "object") expect(node.additionalProperties).toBe(false);
+      for (const child of Object.values(node)) walk(child);
+    };
+    walk(chart);
+  });
+  it("rejects typed update typos before even retrieving the view", async () => {
+    const r=await dispatch("update_view",{view_id:"v",configuration:{type:"chart",chart_type:"donut",colour_theme:"blue"}});
+    expect(r).toMatchObject({ok:false,error:{code:"validation_error"}});
+    expect(notionStub.views.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.views.update).not.toHaveBeenCalled();
   });
 });

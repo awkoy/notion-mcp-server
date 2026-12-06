@@ -208,3 +208,7 @@ Clients that support resource attachment (`@`-mention) can pull Notion content i
 | `notion://operations` | Markdown cheat sheet of every enabled operation, with batchability and the tool that runs it |
 | `notion://page/<page_id>` | Page body as markdown. An incomplete page (see [Incomplete reads](#incomplete-reads)) starts with an HTML comment that says so. |
 | `notion://database/<data_source_id>` | Data source schema as JSON |
+
+### Typed chart mutation compatibility
+
+With `configuration.type: "chart"`, chart, axis/group/sort, aggregation and reference-line objects reject unknown keys (including misspellings), rather than stripping or forwarding them. Use `color_theme` rather than `colour_theme`. The emitted operation JSON Schema declares closed chart object boundaries; the cross-field rule `y_axis_min <= y_axis_max` is enforced at runtime. Existing discriminator-free legacy configurations remain opaque for compatibility and are not field-validated; this path is not proof of provider acceptance. Provider response data is not automatically safe mutation input. Non-chart typed configurations retain their existing forward-compatible behavior.

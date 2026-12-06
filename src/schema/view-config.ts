@@ -131,6 +131,17 @@ export const SUBTASK_CONFIG_SCHEMA = z.looseObject({
   toggle_column_id: z.string().optional(),
 });
 
+const STRICT_CHART_SORT_SCHEMA = GROUP_SORT_SCHEMA.strict();
+const STRICT_CHART_FORMULA_SCHEMA = z.union(
+  FORMULA_SUB_GROUP_BY_SCHEMA.options.map((option) =>
+    option.strict().extend({ sort: STRICT_CHART_SORT_SCHEMA }))
+);
+const STRICT_CHART_GROUP_BY_SCHEMA = z.union(
+  GROUP_BY_CONFIG_SCHEMA.options.map((option) =>
+    "sort" in option.shape
+      ? option.strict().extend({ sort: STRICT_CHART_SORT_SCHEMA })
+      : option.strict().extend({ group_by: STRICT_CHART_FORMULA_SCHEMA }))
+);
 export const CHART_AGGREGATORS = [
   "count",
   "count_values",
@@ -167,12 +178,12 @@ export const CHART_REFERENCE_LINE_COLORS = [
   "red",
 ] as const;
 
-export const CHART_AGGREGATION_SCHEMA = z.looseObject({
+export const CHART_AGGREGATION_SCHEMA = z.strictObject({
   aggregator: z.enum(CHART_AGGREGATORS).describe("Metric aggregator function."),
   property_id: z.string().min(1).optional().describe("Property ID for property-level aggregators."),
 });
 
-export const CHART_REFERENCE_LINE_SCHEMA = z.looseObject({
+export const CHART_REFERENCE_LINE_SCHEMA = z.strictObject({
   value: z.number(),
   label: z.string(),
   color: z.enum(CHART_REFERENCE_LINE_COLORS),
@@ -284,10 +295,10 @@ export const FORM_VIEW_CONFIG_SCHEMA = z.looseObject({
 });
 
 export const CHART_VIEW_CONFIG_SCHEMA = z
-  .looseObject({
+  .strictObject({
     type: z.literal("chart"),
     chart_type: z.enum(CHART_TYPES),
-    x_axis: GROUP_BY_CONFIG_SCHEMA.nullable().optional(),
+    x_axis: STRICT_CHART_GROUP_BY_SCHEMA.nullable().optional(),
     y_axis: CHART_AGGREGATION_SCHEMA.nullable().optional(),
     x_axis_property_id: z.string().nullable().optional(),
     y_axis_property_id: z.string().nullable().optional(),
@@ -311,7 +322,7 @@ export const CHART_VIEW_CONFIG_SCHEMA = z
     y_axis_max: z.number().nullable().optional(),
     donut_labels: z.enum(["none", "value", "name", "name_and_value"]).nullable().optional(),
     hide_title: z.boolean().nullable().optional(),
-    stack_by: GROUP_BY_CONFIG_SCHEMA.nullable().optional(),
+    stack_by: STRICT_CHART_GROUP_BY_SCHEMA.nullable().optional(),
     reference_lines: z.array(CHART_REFERENCE_LINE_SCHEMA).max(100).nullable().optional(),
     caption: z.string().nullable().optional(),
     color_by_value: z.boolean().nullable().optional(),
@@ -353,4 +364,4 @@ const TYPED_VIEW_CONFIGURATION_SCHEMA = z
 export const VIEW_CONFIGURATION_SCHEMA = z.union([
   TYPED_VIEW_CONFIGURATION_SCHEMA,
   z.looseObject({ type: z.never().optional() }),
-]).describe("Typed view configuration or legacy object without a type discriminator.");
+]).describe("Strict typed chart configuration (unknown keys rejected; y_axis_min must not exceed y_axis_max, checked at runtime), other typed view configuration, or legacy opaque object without a type discriminator. Legacy mode does not validate provider fields.");

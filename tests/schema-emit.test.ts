@@ -78,3 +78,26 @@ describe("BLOCK_INPUT_SCHEMA", () => {
     expect(BLOCK_INPUT_SCHEMA.safeParse({ paragraph: {} }).success).toBe(false);
   });
 });
+
+import { VIEW_CONFIGURATION_SCHEMA } from "../src/schema/view-config.js";
+
+describe("chart mutation schema parity", () => {
+  it("advertises closed typed chart objects and a distinct discriminator-free legacy alternative", () => {
+    const schema = emitJsonSchema(VIEW_CONFIGURATION_SCHEMA);
+    const typed = (schema.anyOf as any[])[0];
+    const chart = (typed.oneOf ?? typed.anyOf).find((s: any) => s.properties?.type?.const === "chart" || s.properties?.type?.enum?.includes("chart"));
+    expect(chart.additionalProperties).toBe(false);
+    expect(chart.required).toEqual(expect.arrayContaining(["type", "chart_type"]));
+    const walk = (v: any) => {
+      if (!v || typeof v !== "object") return;
+      if (v.type === "object") expect(v.additionalProperties).toBe(false);
+      for (const child of Object.values(v)) walk(child);
+    };
+    walk(chart);
+    const legacy = (schema.anyOf as any[])[1];
+    expect(legacy.additionalProperties).not.toBe(false);
+    expect(legacy.properties.type).toBeDefined();
+    expect(VIEW_CONFIGURATION_SCHEMA.safeParse({ type: "chart", chart_type: "bad" }).success).toBe(false);
+    expect(VIEW_CONFIGURATION_SCHEMA.safeParse({ chart_type: "donut", provider_extension: true }).success).toBe(true);
+  });
+});
