@@ -300,43 +300,67 @@ export const BLOCK_INPUT_SCHEMA = z
       embed: EMBED_BLOCK_REQUEST_SCHEMA,
       equation: EQUATION_BLOCK_REQUEST_SCHEMA,
     };
-    const schema = typed[block.type];
-    if (!schema) return;
-    // A cyclic or excessively deep native tree must fail before z.lazy
-    // recursively parses it. Ordinary existing block types are unchanged.
-    const stack: Array<{ value: unknown; depth: number }> = [
-      { value: block, depth: 0 },
-    ];
-    const seen = new WeakSet<object>();
+    const schemaFor = (type: unknown) =>
+      typeof type === "string" && Object.hasOwn(typed, type) ? typed[type] : undefined;
+    const schema = schemaFor(block.type);
+    // Inspect legacy wrappers too: their descendants must not bypass the
+    // native schemas. Preserve overflow on legacy-only ancestors, which the
+    // writer chunks, and bound any native/paragraph/callout subtree.
+    const stack: Array<{
+      value: unknown; depth: number; nativeDepth?: number; covered?: boolean; leave?: boolean;
+    }> = [{ value: block, depth: 0 }];
+    const ancestors = new WeakSet<object>();
+    const nestedNative: unknown[] = [];
     while (stack.length) {
-      const { value, depth } = stack.pop()!;
+      const { value, depth, nativeDepth, covered, leave } = stack.pop()!;
       if (!value || typeof value !== "object") continue;
-      if (seen.has(value)) {
+      if (leave) { ancestors.delete(value); continue; }
+      if (ancestors.has(value)) {
         ctx.addIssue({ code: "custom", message: "Cyclic native block children are unsupported." });
         return;
       }
-      seen.add(value);
-      if (depth > 12) {
+      ancestors.add(value);
+      stack.push({ value, depth, leave: true });
+      const type = (value as { type?: unknown }).type;
+      const nodeSchema = schemaFor(type);
+      const boundedDepth = nativeDepth ??
+        (nodeSchema || type === "paragraph" || type === "callout" ? 0 : undefined);
+      if (boundedDepth !== undefined && boundedDepth > 12) {
         ctx.addIssue({ code: "custom", message: "Native block nesting exceeds the 12-level validation bound." });
         return;
       }
-      const type = (value as { type?: unknown }).type;
+      // Validate only the outermost typed descendants here; their own
+      // recursive schemas validate the rest after this cycle/depth pass.
+      if (!covered && nodeSchema && depth > 0) nestedNative.push(value);
       const body = typeof type === "string"
         ? (value as Record<string, unknown>)[type] : undefined;
       if (!body || typeof body !== "object") continue;
       const children = (body as { children?: unknown }).children;
       if (!Array.isArray(children)) continue;
-      if (children.length > 100) {
+      if (boundedDepth !== undefined && children.length > 100) {
         ctx.addIssue({ code: "custom", message: "Native container children exceed 100 blocks." });
         return;
       }
-      for (const child of children) stack.push({ value: child, depth: depth + 1 });
+      for (const child of children) stack.push({
+        value: child, depth: depth + 1,
+        nativeDepth: boundedDepth === undefined ? undefined : boundedDepth + 1,
+        covered: covered || !!nodeSchema,
+      });
     }
+    for (const nested of nestedNative) {
+      const parsed = BLOCK_INPUT_SCHEMA.safeParse(nested);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          ctx.addIssue({ code: "custom", message: "Nested native block: " + issue.message });
+        }
+      }
+    }
+    if (!schema) return;
     // The current writer cannot defer a required tab/column-list child when
     // it has grandchildren with deeper children: it would send an empty
     // native container on the first request. Refuse before any API mutation.
     if (block.type === "tab" || block.type === "column_list") {
-      const direct = (block[block.type] as { children?: unknown }).children;
+      const direct = (block[block.type] as { children?: unknown } | null | undefined)?.children;
       if (Array.isArray(direct) && direct.some((child) => {
         const body = child?.[child?.type];
         return Array.isArray(body?.children) && body.children.some((grandchild: unknown) => {
