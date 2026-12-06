@@ -624,8 +624,21 @@ describe("ensure_dashboard_widget", () => {
     expect(stub.views.create).not.toHaveBeenCalled();
   });
 
-  it("accepts timestamp sorts that Notion does not save, without hiding persisted sort drift", async () => {
-    const dashId = "dash-timestamps";
+  it.each([
+    { label: "missing readback", saved: null,
+      requested: [{ timestamp: "created_time", direction: "descending" }], matches: false },
+    { label: "opposite direction", saved: [{ timestamp: "created_time", direction: "ascending" }],
+      requested: [{ timestamp: "created_time", direction: "descending" }], matches: false },
+    { label: "different timestamp", saved: [{ timestamp: "last_edited_time", direction: "descending" }],
+      requested: [{ timestamp: "created_time", direction: "descending" }], matches: false },
+    { label: "unexpected saved timestamp", saved: [{ timestamp: "created_time", direction: "descending" }],
+      requested: [], matches: false },
+    { label: "mixed sort mismatch", saved: [{ property: "due-id", direction: "ascending" }, { timestamp: "created_time", direction: "ascending" }],
+      requested: [{ property: "Due", direction: "ascending" }, { timestamp: "created_time", direction: "descending" }], matches: false },
+    { label: "matching mixed sort", saved: [{ property: "due-id", direction: "ascending" }, { timestamp: "created_time", direction: "descending" }],
+      requested: [{ property: "Due", direction: "ascending" }, { timestamp: "created_time", direction: "descending" }], matches: true },
+  ])("retains exact timestamp sort identity: $label", async ({ label, saved, requested, matches }) => {
+    const dashId = "dash-timestamps-" + label;
     stub.dataSources.retrieve.mockResolvedValue({
       id: "source-1", properties: { Due: { id: "due-id", type: "date" } },
     });
@@ -634,13 +647,15 @@ describe("ensure_dashboard_widget", () => {
         ? { ...dashboard([]), id: dashId, configuration: { rows: [{ widgets: [{ view_id: "w-timestamps" }] }] } }
         : { id: "w-timestamps", name: "Open Items", type: "table",
             data_source_id: "source-1", dashboard_view_id: dashId,
-            filter: null, sorts: null }
+            filter: null, sorts: saved }
     );
     const result = await dispatch("ensure_dashboard_widget", {
-      ...request, view_id: dashId,
-      sorts: [{ timestamp: "created_time", direction: "descending" }],
+      ...request, view_id: dashId, sorts: requested,
     });
-    expect(result).toMatchObject({ ok: true, data: { action: "existing" } });
+    if (matches) expect(result).toMatchObject({ ok: true, data: { action: "existing", verified: true } });
+    else expect(result).toMatchObject({ ok: false, error: {
+      code: "dashboard_widget_conflict", message: expect.stringContaining("sorts"),
+    } });
     expect(stub.views.create).not.toHaveBeenCalled();
   });
 

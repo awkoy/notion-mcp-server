@@ -35,6 +35,10 @@ schema produce `dashboard_widget_property_alias_ambiguous` rather than an
 order-dependent match. If the name matches but any of the requested settings
 differ, it fails closed with `dashboard_widget_conflict` naming the drifted fields.
 It never assumes a name match proves the filter or source is correct.
+Timestamp sort selectors and directions are compared without discarding them.
+If Notion omits a caller-requested timestamp sort from saved readback, the
+requested ordering is unverified; a same-name widget is held as a conflict
+rather than silently treated as existing or created again.
 
 A newly created widget returns an ID even when immediate Notion readback
 has not yet reflected the change. `verified:true` requires the returned widget
