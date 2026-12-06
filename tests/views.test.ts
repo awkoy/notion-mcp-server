@@ -715,13 +715,39 @@ describe("owner red PR164 legacy compatibility", () => {
 });
 
 describe("owner green PR164 compatibility boundaries", () => {
-  it("preserves legacy readback fields on update", async () => {
-    const legacy={chart_type:"donut",colour_theme:"blue",extension:{value:1}};
-    notionStub.views.retrieve.mockResolvedValue({object:"view",id:"v-legacy",type:"chart",configuration:legacy});
+  it.each([
+    {chart_type:"donut",colour_theme:"blue"},
+    {chart_type:"donut",extension:{value:1}},
+    {chart_type:"not-a-chart"},
+    {chart_type:"donut",type:undefined,y_axis_min:5,y_axis_max:1},
+    {wrap_cells:true},
+  ])("rejects invalid legacy chart replacements before writing: %j", async (legacy) => {
+    notionStub.views.retrieve.mockResolvedValue({object:"view",id:"v-legacy",type:"chart"});
+    const r=await dispatch("update_view",{view_id:"v-legacy",configuration:legacy});
+    expect(r).toMatchObject({ok:false,error:{code:"invalid_view_configuration"}});
+    expect(notionStub.views.update).not.toHaveBeenCalled();
+  });
+  it("validates and types a compatible legacy chart update", async () => {
+    const legacy={chart_type:"donut",color_theme:"blue"};
+    notionStub.views.retrieve.mockResolvedValue({object:"view",id:"v-legacy",type:"chart"});
     notionStub.views.update.mockResolvedValue({object:"view",id:"v-legacy",type:"chart"});
     const r=await dispatch("update_view",{view_id:"v-legacy",configuration:legacy});
     expect(r).toMatchObject({ok:true});
-    expect(notionStub.views.update.mock.calls[0][0].configuration).toEqual(legacy);
+    expect(notionStub.views.update.mock.calls[0][0].configuration).toEqual({...legacy,type:"chart"});
+  });
+  it("preserves non-chart forward-compatible fields while typing a legacy replacement", async () => {
+    const legacy={wrap_cells:true,extension:{value:1}};
+    notionStub.views.retrieve.mockResolvedValue({object:"view",id:"v-table",type:"table"});
+    notionStub.views.update.mockResolvedValue({object:"view",id:"v-table",type:"table"});
+    const r=await dispatch("update_view",{view_id:"v-table",configuration:legacy});
+    expect(r).toMatchObject({ok:true});
+    expect(notionStub.views.update.mock.calls[0][0].configuration).toEqual({...legacy,type:"table"});
+  });
+  it("does not invent an unsupported configuration type from readback", async () => {
+    notionStub.views.retrieve.mockResolvedValue({object:"view",id:"v-future",type:"future"});
+    const r=await dispatch("update_view",{view_id:"v-future",configuration:{some_field:true}});
+    expect(r).toMatchObject({ok:false,error:{code:"invalid_view_configuration"}});
+    expect(notionStub.views.update).not.toHaveBeenCalled();
   });
   it("does not let explicitly malformed typed config fall back to legacy", async () => {
     const r=await dispatch("create_view",{database_id:"db-1",data_source_id:"ds-1",name:"Bad",type:"chart",configuration:{type:"chart",chart_type:"not-a-chart"}});

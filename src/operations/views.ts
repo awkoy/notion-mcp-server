@@ -8,7 +8,7 @@ import { slimView, slimPage, truncatedRowWarnings } from "../utils/slim.js";
 import { mapWithConcurrency } from "../dispatch/concurrency.js";
 import { stableStringify } from "../utils/stable-json.js";
 import { WHERE_SCHEMA, compileWhere, type PropertyTypes } from "../schema/filter-dsl.js";
-import { VIEW_CONFIGURATION_SCHEMA, VIEW_TYPES } from "../schema/view-config.js";
+import { TYPED_VIEW_CONFIGURATION_SCHEMA, VIEW_CONFIGURATION_SCHEMA, VIEW_TYPES } from "../schema/view-config.js";
 import {
   asSdk,
   type CreateViewBody,
@@ -848,6 +848,20 @@ register({
           fix: `Use a ${targetType} configuration, or select a view of type ${configuration.type}.`,
         } };
       }
+      // The pinned SDK UpdateViewRequest expects a discriminated ViewConfigRequest.
+      // Infer the missing discriminator from the retrieved view, not input data,
+      // then validate with the typed branch (never the opaque union).
+      const typed = TYPED_VIEW_CONFIGURATION_SCHEMA.safeParse({
+        ...configuration, type: targetType,
+      });
+      if (!typed.success) {
+        return { ok: false, error: {
+          code: "invalid_view_configuration",
+          message: "Configuration does not satisfy the typed schema for the retrieved view.",
+          fix: "Supply a valid " + targetType + " configuration; inspect notion_describe and get_view(verbose:true).",
+        } };
+      }
+      body.configuration = typed.data;
     }
     const view = await notion.views.update(asSdk<UpdateViewBody>(body));
     return { ok: true, data: slimView(view, verbose ?? false) };

@@ -343,7 +343,7 @@ export const CHART_VIEW_CONFIG_SCHEMA = z
     // value/y_axis aggregation. Do not impose an API rule that is not there.
   });
 
-const TYPED_VIEW_CONFIGURATION_SCHEMA = z
+export const TYPED_VIEW_CONFIGURATION_SCHEMA = z
   .discriminatedUnion("type", [
     TABLE_VIEW_CONFIG_SCHEMA,
     BOARD_VIEW_CONFIG_SCHEMA,
