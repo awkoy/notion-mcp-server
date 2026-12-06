@@ -575,6 +575,7 @@ describe("upload_file (size limits)", () => {
   });
 
   it("switches to multi-part above 20 MiB when mode is omitted", async () => {
+    notionStub.fileUploads.send.mockResolvedValue({ id: "fu-size", status: "pending" });
     const res = await dispatch("upload_file", {
       filename: "big.pdf",
       source: { type: "base64", data: base64Of(21 * MB) },
@@ -1886,6 +1887,7 @@ describe("upload_file (attach_to)", () => {
   });
 
   it("attaches after a multi-part upload too", async () => {
+    notionStub.fileUploads.send.mockResolvedValue({ id: "fu-att", status: "pending" });
     const res = await dispatch("upload_file", {
       mode: "multi",
       filename: "a.png",
@@ -2331,6 +2333,7 @@ describe("upload_file active HTML and uncertain phase boundary", () => {
     expect(notionStub.fileUploads.create).not.toHaveBeenCalled();
   });
   it.each(["create", "send", "complete"] as const)("reports unknown %s without replay", async (phase) => {
+    if (phase === "complete") notionStub.fileUploads.send.mockResolvedValue({ id: "fu-safe", status: "pending" });
     notionStub.fileUploads[phase].mockRejectedValueOnce(new Error("lost response"));
     const r = await dispatch("upload_file", { mode: phase === "complete" ? "multi" : "single", filename: "x.html", source });
     expect(r).toMatchObject({ok:false,error:{code:"upload_outcome_unknown", upload_state:{phase, outcome:"unknown", ...(phase === "create" ? {} : {file_upload_id:"fu-safe"})},fix:expect.stringContaining("Do not") }});
@@ -2355,6 +2358,7 @@ describe("upload_file active HTML and uncertain phase boundary", () => {
     expect(notionStub.blocks.children.append).toHaveBeenCalledTimes(1);
   });
   it.each(["create","send","complete"] as const)("holds malformed success at %s", async (phase) => {
+    if (phase === "complete") notionStub.fileUploads.send.mockResolvedValue({ id: "fu-safe", status: "pending" });
     notionStub.fileUploads[phase].mockResolvedValueOnce(null);
     const r = await dispatch("upload_file", { mode: phase === "complete" ? "multi" : "single", filename:"x.html",source });
     expect(r).toMatchObject({ok:false,error:{code:"upload_outcome_unknown",upload_state:{phase,outcome:"unknown"}}});
@@ -2380,4 +2384,40 @@ describe("upload_file active HTML and uncertain phase boundary", () => {
     notionStub.blocks.children.append.mockResolvedValueOnce({results:[{id:"old",type:"embed",embed:{file_upload:{id:"different"}}}]});
     const r=await dispatch("upload_file",{filename:"x.html",source,attach_to});
     expect(r).toMatchObject({ok:false,error:{code:"attach_outcome_unknown"}});
+  });
+  it.each([undefined, "uploaded", "expired", "failed", "unexpected", 42, null, { state: "pending" }])(
+    "holds a matching-ID multipart response with invalid status %j on a nonfinal part", async (status) => {
+      notionStub.fileUploads.send
+        .mockResolvedValueOnce({ id: "fu-safe", ...(status === undefined ? {} : { status }) })
+        .mockResolvedValue({ id: "fu-safe", status: "pending" });
+      const r = await dispatch("upload_file", {
+        mode: "multi", filename: "big.pdf",
+        source: { type: "base64", data: Buffer.alloc(MAX_PART_BYTES + 1).toString("base64") },
+      });
+      expect(r).toMatchObject({ ok: false, error: {
+        code: "upload_outcome_unknown",
+        upload_state: { phase: "send", outcome: "unknown", file_upload_id: "fu-safe", part_number: 1 },
+        fix: expect.stringContaining("Do not"),
+      } });
+      expect(notionStub.fileUploads.create).toHaveBeenCalledTimes(1);
+      expect(notionStub.fileUploads.send).toHaveBeenCalledTimes(1);
+      expect(notionStub.fileUploads.complete).not.toHaveBeenCalled();
+      expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
+    }
+  );
+
+  it("holds a malformed final multipart response after a valid pending part", async () => {
+    notionStub.fileUploads.send
+      .mockResolvedValueOnce({ id: "fu-safe", status: "pending" })
+      .mockResolvedValueOnce({ id: "fu-safe" });
+    const r = await dispatch("upload_file", {
+      mode: "multi", filename: "big.pdf",
+      source: { type: "base64", data: Buffer.alloc(MAX_PART_BYTES + 1).toString("base64") },
+    });
+    expect(r).toMatchObject({ ok: false, error: {
+      code: "upload_outcome_unknown",
+      upload_state: { phase: "send", outcome: "unknown", file_upload_id: "fu-safe", part_number: 2 },
+    } });
+    expect(notionStub.fileUploads.send).toHaveBeenCalledTimes(2);
+    expect(notionStub.fileUploads.complete).not.toHaveBeenCalled();
   });});

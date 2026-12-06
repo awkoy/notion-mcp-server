@@ -838,7 +838,10 @@ async function uploadFile({
     let sent: Awaited<ReturnType<typeof notion.fileUploads.send>>;
     try { sent = await notion.fileUploads.send(sendBody); }
     catch (err) { return phaseError("send", err, created.id, partNumber, parts.length); }
-    if (sent?.id !== created.id || (effectiveMode === "single" && sent.status !== "uploaded"))
+    // Multipart sends stay pending until complete; a matching ID alone
+    // cannot establish even a valid upload response, much less part identity.
+    const expectedStatus = effectiveMode === "single" ? "uploaded" : "pending";
+    if (sent?.id !== created.id || sent.status !== expectedStatus)
       return phaseError("send", new Error("Unverified upload identity or status"), created.id, partNumber, parts.length);
     if (effectiveMode === "single") return finish(sent);
   }
