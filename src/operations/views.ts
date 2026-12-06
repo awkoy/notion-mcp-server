@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isFullDatabase } from "../utils/notion-sdk-runtime.js";
+import { APIResponseError, isFullDatabase } from "../utils/notion-sdk-runtime.js";
 import { getClient } from "../services/notion.js";
 import { register } from "./registry.js";
 import { isOperationAllowed } from "./access.js";
@@ -575,7 +575,7 @@ register({
   access: "write",
   domain: "views",
   description:
-    "Create a database view, or add a filtered widget to an existing Dashboard with view_id, data_source_id and optional placement. Honors 4-per-row/12-total limits. create_database adds a block to a page and requires append_blocks permission; atomic batches containing it are refused because the linked block cannot be reliably rolled back.",
+    "Create a database view, or add a filtered widget to an existing Dashboard with view_id, data_source_id and optional placement. Honors 4-per-row/12-total limits. create_database adds a block to a page and requires append_blocks permission; atomic batches are refused because the linked block cannot be rolled back. An uncertain response yields linked_database_outcome_unknown; do not repeat the write without native page-block reconciliation.",
   batchable: true,
   schema: CreateViewParams,
   example: {
@@ -678,7 +678,31 @@ register({
       ...(sorts !== undefined ? { sorts } : {}),
       ...(configuration !== undefined ? { configuration } : {}),
     };
-    const view = await notion.views.create(asSdk<CreateViewBody>(body));
+    let view: Awaited<ReturnType<typeof notion.views.create>>;
+    try {
+      view = await notion.views.create(asSdk<CreateViewBody>(body));
+    } catch (error) {
+      if (!create_database) throw error;
+      // A definite 4xx rejection is not an ambiguous commit. Preserve the
+      // native error; network loss and 5xx may happen after page mutation.
+      const status = (error as { status?: unknown } | null)?.status;
+      if (error instanceof APIResponseError && typeof status === "number" &&
+          ((status >= 400 && status < 500 && status !== 408 && status !== 409) ||
+           status === 529)) throw error;
+      const parentPage = create_database.parent.page_id;
+      return { ok: false, error: {
+        code: "linked_database_outcome_unknown",
+        message: `Linked database creation on page ${parentPage} for data source ${resolved.data_source_id} has an unverified outcome. The page block and view may already exist.`,
+        fix: `Do not retry or reissue create_view. Read the child blocks of page ${parentPage} and reconcile linked databases against data source ${resolved.data_source_id}; if identity cannot be proved, keep this operation on HOLD for manual reconciliation. No rollback is claimed.`,
+      } };
+    }
+    if (create_database && (typeof view?.id !== "string" || !view.id.trim())) {
+      return { ok: false, error: {
+        code: "linked_database_outcome_unknown",
+        message: `Linked database creation on page ${create_database.parent.page_id} for data source ${resolved.data_source_id} returned no verifiable view identity. The page block may already exist.`,
+        fix: `Do not retry or reissue create_view. Inspect page ${create_database.parent.page_id} for linked database blocks; reconcile the existing view and data source before considering another write.`,
+      } };
+    }
     return { ok: true, data: slimView(view, verbose ?? false) };
     };
     return view_id ? serializeDashboardWrite(view_id, run) : run();

@@ -22,6 +22,7 @@ vi.mock("../src/services/notion.js", () => ({ getClient: async () => notionStub 
 import { initOperations } from "../src/operations/index.js";
 import { dispatch } from "../src/dispatch/index.js";
 import { configureOperationAccess } from "../src/operations/access.js";
+import { APIResponseError } from "../src/utils/notion-sdk-runtime.js";
 
 beforeAll(async () => {
   await initOperations();
@@ -347,6 +348,50 @@ describe("create_view", () => {
       property: "Status", status: { equals: "Open" },
     });
     expect(notionStub.dataSources.retrieve).toHaveBeenCalledWith({ data_source_id: "ds-1" });
+  });
+
+  it("holds null linked create response without retry", async () => {
+    notionStub.views.create.mockResolvedValueOnce(null);
+    const res = await dispatch("create_view", {
+      data_source_id: "ds-1", name: "Linked", type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" } },
+    });
+    expect(res).toMatchObject({ ok: false, error: {
+      code: "linked_database_outcome_unknown",
+      fix: expect.stringContaining("Do not retry"),
+    } });
+    expect(notionStub.views.create).toHaveBeenCalledTimes(1);
+  });
+  it("does not accept linked creation without a verified view identity", async () => {
+    notionStub.views.create.mockResolvedValueOnce({
+      object: "view", type: "table", name: "Linked",
+    });
+    const res = await dispatch("create_view", {
+      data_source_id: "ds-1", name: "Linked", type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" } },
+    });
+    expect(res).toMatchObject({
+      ok: false,
+      error: { code: "linked_database_outcome_unknown" },
+    });
+    expect(notionStub.views.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds an ambiguous linked-database creation without pretending it is safe to replay", async () => {
+    notionStub.views.create.mockRejectedValueOnce(new Error("socket closed after write"));
+    const res = await dispatch("create_view", {
+      data_source_id: "ds-1", name: "Linked", type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" } },
+    });
+    expect(res).toMatchObject({
+      ok: false,
+      error: {
+        code: "linked_database_outcome_unknown",
+        message: expect.stringContaining("p-1"),
+        fix: expect.stringContaining("Do not retry"),
+      },
+    });
+    expect(notionStub.views.create).toHaveBeenCalledTimes(1);
   });
 
   it("returns the database parent of a newly created linked view in slim mode", async () => {

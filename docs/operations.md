@@ -102,6 +102,9 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
 // allowlist must not grant page writes. Slim view results include parent.database_id
 // for follow-up views. Atomic batches with create_database are refused because
 // deleting a view cannot reliably undo the newly inserted linked block.
+// If a linked-create response is lost or lacks a view ID, the outcome is
+// linked_database_outcome_unknown. Do not replay: enumerate the host page's
+// children and reconcile the existing linked block/view identity first.
 {
   "operation": "create_view",
   "payload": {
