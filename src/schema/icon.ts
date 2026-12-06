@@ -1,7 +1,7 @@
 import { EmojiRequest } from "../types/emoji.js";
 import { z } from "zod";
 import { notionId } from "./id.js";
-import { PUBLIC_HTTPS_URL_SCHEMA } from "./public-https-url.js";
+import { CREDENTIAL_FREE_HTTPS_URL_SCHEMA } from "./public-https-url.js";
 
 export const NOTION_ICON_COLORS = [
   "gray",
@@ -47,7 +47,7 @@ export const NOTION_ICON_OBJECT_SCHEMA = z.strictObject({
 export const EXTERNAL_ICON_SCHEMA = z.strictObject({
   type: z.literal("external"),
   external: z.strictObject({
-    url: PUBLIC_HTTPS_URL_SCHEMA.describe("Public HTTPS URL of the icon image, without credentials."),
+    url: CREDENTIAL_FREE_HTTPS_URL_SCHEMA.describe("HTTPS URL without embedded credentials for the icon image. Supply a publicly accessible resource. Public reachability is not verified by this server."),
   }),
 });
 
