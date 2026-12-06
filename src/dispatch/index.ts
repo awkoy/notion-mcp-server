@@ -119,6 +119,21 @@ export async function dispatch(
   }
 
   if (isBatchPayload(payload)) {
+    // Scoped Markdown bounds one source and one selected result. Do not let
+    // the generic batch envelope multiply that budget or mix it with full reads.
+    // Keep ordinary get_page_markdown batching backward compatible.
+    if (operationName === "get_page_markdown" && payload.items.some((item) =>
+      typeof item === "object" && item !== null && "heading" in item && item.heading !== undefined
+    )) {
+      return {
+        ok: false,
+        error: {
+          code: "not_batchable",
+          message: "Heading-scoped get_page_markdown requires a single payload.",
+          fix: "Call each scoped read separately without the items envelope.",
+        },
+      };
+    }
     if (!def.batchable) {
       // batch_mixed_blocks looks batch-shaped but uses its own `operations[]`
       // envelope (mixed op kinds, no per-item rollback). Point callers at the

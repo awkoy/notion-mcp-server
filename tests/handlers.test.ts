@@ -576,6 +576,30 @@ describe("get_page_markdown", () => {
 });
 
 describe("get_page_markdown heading", () => {
+  it("rejects scoped batches before any read, including mixed batches", async () => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "## Decision\n" + "x".repeat(60_000), truncated: false, unknown_block_ids: [],
+    });
+    for (const items of [
+      [{ page_id: "p-1", heading: "Decision", max_chars: 70_000 }, { page_id: "p-2", heading: "Decision", max_chars: 70_000 }],
+      [{ page_id: "p-1" }, { page_id: "p-2", heading: "Decision" }],
+      [{ page_id: "p-1", heading: "Decision" }],
+    ]) {
+      const result = await dispatch("get_page_markdown", { items, idempotency_key: "scoped-batch-limit" });
+      expect(result).toMatchObject({ ok: false, error: { code: "not_batchable", fix: expect.any(String) } });
+    }
+    expect(notionStub.pages.retrieveMarkdown).not.toHaveBeenCalled();
+  });
+
+  it("preserves ordinary unscoped Markdown batching", async () => {
+    notionStub.pages.retrieveMarkdown.mockResolvedValue({
+      markdown: "Full page", truncated: false, unknown_block_ids: [],
+    });
+    const result = await dispatch("get_page_markdown", { items: [{ page_id: "p-1" }, { page_id: "p-2" }] });
+    expect(result).toMatchObject({ ok: true, summary: { total: 2, succeeded: 2 } });
+    expect(notionStub.pages.retrieveMarkdown).toHaveBeenCalledTimes(2);
+  });
+
   it("selects a bounded section with one read, independent of changing signed file URLs", async () => {
     notionStub.pages.retrieveMarkdown.mockResolvedValue({
       markdown: "# Project\n## Decision\nEvidence\n## Data\n<table><tr><td>Unrelated</td></tr></table>",

@@ -16,6 +16,51 @@ describe("single-read Markdown heading selection", () => {
     });
   });
 
+  it.each(["---", "+++"])("refuses ambiguous leading %s frontmatter rather than selecting metadata", (marker) => {
+    const metadata = [marker, "title: Example", "## Decision", "metadata-value", marker].join("\n");
+    for (const body of ["# Actual\nBody", "# Actual\n## Decision\nVisible body", ""]) {
+      expect(() => select(metadata + "\n" + body)).toThrowError(
+        expect.objectContaining({ code: "unsupported_heading_structure" }));
+    }
+  });
+
+  it("refuses an unclosed frontmatter-like prefix, including a BOM and CRLF", () => {
+    expect(() => select("\uFEFF---\r\n## Decision\r\nmetadata")).toThrowError(
+      expect.objectContaining({ code: "unsupported_heading_structure" }));
+  });
+
+  it("preserves ordinary thematic breaks away from the ambiguous prefix", () => {
+    expect(select("# Page\n---\n## Decision\nBody\n## Next").markdown).toBe("## Decision\nBody");
+  });
+
+  it("matches NFC-equivalent headings without changing source text", () => {
+    const markdown = "# Page \u{1F600}\n## Caf\u00e9\nBody\n## Next";
+    expect(select(markdown, "Cafe\u0301")).toMatchObject({
+      heading_text: "Caf\u00e9", markdown: "## Caf\u00e9\nBody",
+    });
+    expect(() => select("## Caf\u00e9\nA\n## Cafe\u0301\nB", "Caf\u00e9")).toThrowError(
+      expect.objectContaining({ code: "ambiguous_heading" }));
+    expect(select("## Cafe\u0301\nBody\n## Next", "Caf\u00e9").markdown).toBe("## Cafe\u0301\nBody");
+  });
+
+  it("selects Setext headings and rejects mixed ATX/Setext duplicates", () => {
+    expect(select("Decision\n--------\nBody\n\nNext\n----\nOutside").markdown).toBe("Decision\n--------\nBody");
+    // Without the blank line, Body and Next form one multiline Setext heading.
+    expect(select("Decision\n--------\nBody\nNext\n----\nOutside").markdown).toBe("Decision\n--------");
+    expect(() => select("Decision\n--------\nBody\n## Decision\nOther")).toThrowError(
+      expect.objectContaining({ code: "ambiguous_heading" }));
+  });
+
+  it("does not treat GFM table links as headings or rewrite their text", () => {
+    const section = "## Decision\n| Name | Link |\n| --- | --- |\n| ## Next | [## Next](https://example.test/a#next) |";
+    expect(select(section + "\n## Next\nOutside").markdown).toBe(section);
+  });
+
+  it("does not select a heading inside an unmatched fence", () => {
+    expect(() => select("# Page\n~~~md\n## Decision\nNot a heading")).toThrowError(
+      expect.objectContaining({ code: "heading_not_found" }));
+  });
+
   it("ignores headings inside code, blockquotes and comments", () => {
     const markdown = ["# Main", "~~~md", "## Decision", "~~~",
       "> ## Decision", "<!--", "## Decision", "-->",

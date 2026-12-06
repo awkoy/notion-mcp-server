@@ -944,7 +944,7 @@ const GetPageMarkdownParams = z.object({
   include_transcript: z.boolean().optional()
     .describe("Include meeting-note transcripts in the rendered Markdown, if authorized."),
   heading: z.string().trim().min(1).max(180).optional()
-    .describe("Return a unique top-level Markdown heading section instead of the whole page. Reads Notion once."),
+    .describe("Return a unique top-level Markdown heading section instead of the whole page. Reads Notion once; single payload only, not batchable."),
   heading_level: z.number().int().min(1).max(6).optional()
     .describe("Disambiguate a heading by level, 1 through 6."),
   max_chars: z.number().int().min(1).max(100_000).optional()

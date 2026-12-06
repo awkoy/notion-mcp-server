@@ -178,13 +178,20 @@ export function selectMarkdownSection(
   if (text.length > 1_000_000)
     throw new ScopedMarkdownError("page_too_large", "Page exceeds the bounded parser input.",
       "Use native block reads for oversized pages.");
+  // GFM has no frontmatter grammar. A leading YAML/TOML delimiter can
+  // turn metadata into apparent document headings. Do not guess whether a
+  // leading thematic break is metadata or content; use the full read instead.
+  if (/^\uFEFF?(?:---|\+\+\+)[ \t]*(?:\r\n|\n|\r|$)/.test(text))
+    throw new ScopedMarkdownError("unsupported_heading_structure",
+      "Leading frontmatter-like delimiter makes visible heading boundaries ambiguous.",
+      "Use get_page_markdown without heading or read native blocks.");
   const document = parser.parse(text) as Root;
   const all = headings(document);
   if (all.some((h) => h.offset < 0))
     throw new ScopedMarkdownError("unpositioned_heading", "Markdown heading offsets are unavailable.",
       "Use an unscoped Markdown read or native block reads.");
-  const target = headingText.trim().replace(/\s+/g, " ");
-  const matches = all.filter((h) => h.text === target &&
+  const target = headingText.trim().replace(/\s+/g, " ").normalize("NFC");
+  const matches = all.filter((h) => h.text.normalize("NFC") === target &&
     (headingLevel === undefined || h.level === headingLevel));
   if (!matches.length)
     throw new ScopedMarkdownError("heading_not_found", "The exact heading was not found.",
