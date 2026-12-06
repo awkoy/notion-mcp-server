@@ -44,7 +44,9 @@ Operation access: 23/51 enabled (allow=read; block=(none))
 
 `upload_to_property` stays out of the group too. By default it appends to the files a property holds; `replace: true` overwrites the list, and Notion keeps no copy of the files it drops. While `destructive` is blocked, a `replace: true` call is refused with `operation_not_allowed`; without `replace` it appends as usual.
 
-**Limitations.** Apart from those two checks, control is per operation, not per parameter. `update_page_markdown` is a write operation that can replace a page's whole body, and blocking `destructive` does not disable it. For a guaranteed no-mutation deployment use `NOTION_ALLOWED_OPERATIONS=read` or `NOTION_READ_ONLY=true`. MCP prompts may still mention disabled operations, but running them is rejected.
+**Reciprocal relations.** Creating a `dual_property` relation can modify a second data source. Set `NOTION_ALLOWED_RECIPROCAL_TARGETS` to an explicit comma-separated list of target IDs (no wildcard) and enable `update_data_source`. An absent or empty list denies reciprocal creation. This local grant never bypasses Notion token permissions. Single-property relations retain their existing behavior.
+
+**Limitations.** Apart from those checks and the reciprocal target grant, control is per operation, not per parameter. `update_page_markdown` is a write operation that can replace a page's whole body, and blocking `destructive` does not disable it. For a guaranteed no-mutation deployment use `NOTION_ALLOWED_OPERATIONS=read` or `NOTION_READ_ONLY=true`. MCP prompts may still mention disabled operations, but running them is rejected.
 
 ## Confirming destructive operations
 

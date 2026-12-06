@@ -9,6 +9,7 @@ import { asSdk, type UpdateDataSourceBody } from "../utils/notion-types.js";
 import { notionId } from "../schema/id.js";
 import { forgetDataSourceSchema, forgetReciprocalRelationTargets, rememberDataSourceSchema } from "../services/schema-cache.js";
 import { destructiveGroupBlocked } from "./access.js";
+import { reciprocalTargetAccessError } from "./reciprocal-access.js";
 
 const VERBOSE = z.boolean().optional();
 
@@ -210,6 +211,8 @@ register({
         },
       };
     }
+    const reciprocalError = reciprocalTargetAccessError(properties);
+    if (reciprocalError) return { ok: false, error: reciprocalError };
     const notion = await getClient();
     const body = {
       data_source_id,
@@ -218,7 +221,10 @@ register({
       ...(icon !== undefined ? { icon } : {}),
     };
     const response = await notion.dataSources.update(asSdk<UpdateDataSourceBody>(body))
-      .finally(() => forgetReciprocalRelationTargets(properties));
+      .finally(() => {
+        forgetDataSourceSchema(data_source_id);
+        forgetReciprocalRelationTargets(properties);
+      });
     // The property schema may just have changed; the write and filter paths
     // read it from the cache.
     if (response && isFullDataSource(response)) rememberDataSourceSchema(response);

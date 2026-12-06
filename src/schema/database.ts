@@ -158,7 +158,7 @@ export const FORMULA_DB_PROPERTY_SCHEMA = z.object({
 
 // 14. Relation property (single-direction or reciprocal dual_property)
 const RELATION_CONFIG_INNER = z
-  .object({
+  .strictObject({
     data_source_id: notionId()
       .describe("The ID of the data source this relation refers to"),
     type: z
@@ -173,7 +173,7 @@ const RELATION_CONFIG_INNER = z
       "Single-direction relation marker `{}`."
     ),
     dual_property: z
-      .object({
+      .strictObject({
         synced_property_name: z.string().optional(),
         synced_property_id: z.string().optional(),
       })

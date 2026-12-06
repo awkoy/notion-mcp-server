@@ -402,9 +402,10 @@ describe("update_data_source", () => {
         dual_property: { synced_property_name: "Backlinks" },
       },
     };
+    vi.stubEnv("NOTION_ALLOWED_RECIPROCAL_TARGETS", "target-1");
     const res = await dispatch("update_data_source", {
       data_source_id: "ds-1", properties: { Connections: relation },
-    });
+    }).finally(() => vi.unstubAllEnvs());
     expect(res).toMatchObject({ ok: true });
     expect(notionStub.dataSources.update.mock.calls[0][0]).toMatchObject({
       properties: { Connections: relation },
@@ -1027,11 +1028,12 @@ describe("create_database uses initial_data_source shape", () => {
         dual_property: { synced_property_name: "Backlinks" },
       },
     };
+    vi.stubEnv("NOTION_ALLOWED_RECIPROCAL_TARGETS", "target-1");
     const res = await dispatch("create_database", {
       parent: { type: "page_id", page_id: "p-1" },
       title: "Cases",
       properties: { Name: { type: "title", title: {} }, Connections: relation },
-    });
+    }).finally(() => vi.unstubAllEnvs());
     expect(res).toMatchObject({ ok: true });
     expect(notionStub.databases.create.mock.calls[0][0]).toMatchObject({
       initial_data_source: { properties: { Connections: relation } },

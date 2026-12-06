@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 
 // Handler-level behaviour of the agent-facing improvements: plain property
 // values typed from the data source schema, schema-aware `where`, sort
@@ -64,6 +64,8 @@ beforeEach(() => {
 });
 
 describe("reciprocal relation target cache", () => {
+  beforeEach(() => vi.stubEnv("NOTION_ALLOWED_RECIPROCAL_TARGETS", "ds-target"));
+  afterEach(() => vi.unstubAllEnvs());
   it("invalidates target after an uncertain write without retrying", async () => {
     const target = { ...TASKS, id: "ds-target", properties: { Name: { type: "title", title: {} } } };
     const changed = { ...target, properties: {

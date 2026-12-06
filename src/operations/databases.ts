@@ -12,6 +12,7 @@ import { FILE_SCHEMA } from "../schema/file.js";
 import { TEXT_RICH_TEXT_ITEM_REQUEST_SCHEMA } from "../schema/rich-text.js";
 import { WHERE_SCHEMA, compileWhere, type PropertyTypes } from "../schema/filter-dsl.js";
 import { getDataSourceSchema, forgetReciprocalRelationTargets } from "../services/schema-cache.js";
+import { reciprocalTargetAccessError } from "./reciprocal-access.js";
 import type { OperationResult } from "./types.js";
 import {
   asSdk,
@@ -158,6 +159,8 @@ register({
       : params.title
         ? [{ type: "text" as const, text: { content: params.title } }]
         : [];
+    const reciprocalError = reciprocalTargetAccessError(params.properties);
+    if (reciprocalError) return { ok: false, error: reciprocalError };
     const notion = await getClient();
     const body = {
       parent,
