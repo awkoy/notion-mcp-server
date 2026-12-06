@@ -36,7 +36,7 @@ describe("native icons and page presentation parity", () => {
       { type: "custom_emoji", custom_emoji: { id: "emo-1", name: "scale" } },
       { type: "icon", icon: { name: "gavel", color: "blue" } },
       { type: "external", external: { url: "https://example.com/icon.png" } },
-      { type: "file_upload", file_upload: { id: "fu-icon-1" } },
+      { type: "file_upload", file_upload: { id: "43833259-72ae-404e-8441-b6577f3159b4" } },
     ] as const;
 
     for (const ic of icons) {

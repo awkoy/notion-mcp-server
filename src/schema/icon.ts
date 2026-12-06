@@ -15,7 +15,7 @@ export const NOTION_ICON_COLORS = [
   "red",
 ] as const;
 
-export const EMOJI_ICON_SCHEMA = z.object({
+export const EMOJI_ICON_SCHEMA = z.strictObject({
   type: z.literal("emoji"),
   emoji: z
     .string()
@@ -25,9 +25,9 @@ export const EMOJI_ICON_SCHEMA = z.object({
     .transform((value) => value as EmojiRequest),
 });
 
-export const CUSTOM_EMOJI_ICON_SCHEMA = z.object({
+export const CUSTOM_EMOJI_ICON_SCHEMA = z.strictObject({
   type: z.literal("custom_emoji"),
-  custom_emoji: z.object({
+  custom_emoji: z.strictObject({
     id: notionId().describe("Custom emoji UUID."),
     // Read responses may contain these fields; never forward them in a write.
     name: z.string().optional(),
@@ -35,25 +35,25 @@ export const CUSTOM_EMOJI_ICON_SCHEMA = z.object({
   }).transform(({ id }) => ({ id })),
 });
 
-export const NOTION_ICON_OBJECT_SCHEMA = z.object({
+export const NOTION_ICON_OBJECT_SCHEMA = z.strictObject({
   type: z.literal("icon"),
-  icon: z.object({
+  icon: z.strictObject({
     name: z.string().min(1).describe("Native Notion icon name (e.g. 'home', 'chart', 'star')."),
     color: z.enum(NOTION_ICON_COLORS).optional().describe("Native Notion icon color."),
   }),
 });
 
-export const EXTERNAL_ICON_SCHEMA = z.object({
+export const EXTERNAL_ICON_SCHEMA = z.strictObject({
   type: z.literal("external"),
-  external: z.object({
+  external: z.strictObject({
     url: z.url({ protocol: /^https$/ }).describe("Public HTTPS URL of the icon image."),
   }),
 });
 
-export const FILE_UPLOAD_ICON_SCHEMA = z.object({
+export const FILE_UPLOAD_ICON_SCHEMA = z.strictObject({
   type: z.literal("file_upload"),
-  file_upload: z.object({
-    id: notionId().describe("Uploaded file_upload ID."),
+  file_upload: z.strictObject({
+    id: z.uuid().describe("Uploaded file_upload ID."),
   }),
 });
 

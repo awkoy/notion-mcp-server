@@ -21,7 +21,7 @@ import { parseMarkdownToBlocks } from "../markdown/parse.js";
 import { appendBlockTree, nextBlockRequest } from "../utils/write-blocks.js";
 import { PARENT_SCHEMA } from "../schema/page.js";
 import { ICON_SCHEMA } from "../schema/icon.js";
-import { FILE_SCHEMA } from "../schema/file.js";
+import { PAGE_COVER_SCHEMA } from "../schema/page-cover.js";
 import { RICH_TEXT_ITEM_REQUEST_SCHEMA } from "../schema/rich-text.js";
 import {
   asSdk,
@@ -44,7 +44,7 @@ import { normalizeNotionId, notionId } from "../schema/id.js";
 const VERBOSE = z.boolean().optional();
 
 const NOTIFICATIONS = z
-  .object({
+  .strictObject({
     mode: z
       .enum(["default", "silent"])
       .describe("`silent` skips page update, @mention and Person property notifications for this change. `default` is Notion's standard behaviour."),
@@ -140,7 +140,7 @@ const CreatePageParams = z
     markdown: z.string().optional().describe("Page body as markdown (GFM: headings, lists, - [ ] checkboxes, tables, code). Parsed server-side."),
     children: z.array(BLOCK_INPUT_SCHEMA).optional().describe("Structured Notion blocks. Mutually exclusive with markdown."),
     template: z
-      .object({
+      .strictObject({
         type: z.enum(["default", "none", "template_id"]).describe("`template_id` to apply a specific template, `default` for the data source's default template, `none` for no template."),
         template_id: notionId().optional().describe("Required when type is 'template_id'. Discover IDs via list_data_source_templates."),
         timezone: z.string().optional().describe("IANA tz (e.g. 'Asia/Hong_Kong') controlling @now/@today resolution inside the template."),
@@ -148,14 +148,14 @@ const CreatePageParams = z
       .optional()
       .describe("Apply a Notion template instead of explicit body content. Use type=none for no template; this is equivalent to omitting template."),
     icon: ICON_SCHEMA.nullable().optional(),
-    cover: FILE_SCHEMA.nullable().optional(),
+    cover: PAGE_COVER_SCHEMA.nullable().optional(),
     position: z
       .discriminatedUnion("type", [
         z.object({ type: z.literal("page_start") }).strict(),
         z.object({ type: z.literal("page_end") }).strict(),
         z.object({
           type: z.literal("after_block"),
-          after_block: z.object({ id: notionId("block") }),
+          after_block: z.strictObject({ id: notionId("block") }),
         }).strict(),
       ])
       .optional()
@@ -555,10 +555,10 @@ const UpdatePageParams = z.preprocess(
       .optional()
       .describe("Optional property updates (same shorthand/typed format as set_page_properties)."),
     icon: ICON_SCHEMA.nullable().optional().describe("Set or clear (null) page icon (emoji, custom_emoji, native icon, external, or file_upload)."),
-    cover: FILE_SCHEMA.nullable().optional().describe("Set or clear (null) page cover image (external or file_upload)."),
+    cover: PAGE_COVER_SCHEMA.nullable().optional().describe("Set or clear (null) page cover image (external or file_upload)."),
     is_locked: z.boolean().optional().describe("Lock or unlock the page in Notion UI."),
     template: z
-      .object({
+      .strictObject({
         type: z.enum(["default", "template_id"]),
         template_id: notionId().optional(),
         timezone: z.string().optional(),
