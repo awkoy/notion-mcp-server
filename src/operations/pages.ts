@@ -4,6 +4,7 @@ import type { PageObjectResponse } from "@notionhq/client";
 import { getClient } from "../services/notion.js";
 import { clearWrite } from "../services/call-context.js";
 import { register } from "./registry.js";
+import { destructiveGroupBlocked } from "./access.js";
 import { tryHandler } from "../utils/handler.js";
 import { toErrorEnvelope } from "../utils/error.js";
 import {
@@ -20,7 +21,7 @@ import { parseMarkdownToBlocks } from "../markdown/parse.js";
 import { appendBlockTree, nextBlockRequest } from "../utils/write-blocks.js";
 import { PARENT_SCHEMA } from "../schema/page.js";
 import { ICON_SCHEMA } from "../schema/icon.js";
-import { FILE_SCHEMA } from "../schema/file.js";
+import { PAGE_COVER_SCHEMA } from "../schema/page-cover.js";
 import { RICH_TEXT_ITEM_REQUEST_SCHEMA } from "../schema/rich-text.js";
 import {
   asSdk,
@@ -43,7 +44,7 @@ import { normalizeNotionId, notionId } from "../schema/id.js";
 const VERBOSE = z.boolean().optional();
 
 const NOTIFICATIONS = z
-  .object({
+  .strictObject({
     mode: z
       .enum(["default", "silent"])
       .describe("`silent` skips page update, @mention and Person property notifications for this change. `default` is Notion's standard behaviour."),
@@ -139,15 +140,26 @@ const CreatePageParams = z
     markdown: z.string().optional().describe("Page body as markdown (GFM: headings, lists, - [ ] checkboxes, tables, code). Parsed server-side."),
     children: z.array(BLOCK_INPUT_SCHEMA).optional().describe("Structured Notion blocks. Mutually exclusive with markdown."),
     template: z
-      .object({
+      .strictObject({
         type: z.enum(["default", "none", "template_id"]).describe("`template_id` to apply a specific template, `default` for the data source's default template, `none` for no template."),
         template_id: notionId().optional().describe("Required when type is 'template_id'. Discover IDs via list_data_source_templates."),
         timezone: z.string().optional().describe("IANA tz (e.g. 'Asia/Hong_Kong') controlling @now/@today resolution inside the template."),
       })
       .optional()
-      .describe("Create the page from a Notion template. The API forbids `markdown`/`children` alongside a template; only data_source_id parents support templates."),
+      .describe("Apply a Notion template instead of explicit body content. Use type=none for no template; this is equivalent to omitting template."),
     icon: ICON_SCHEMA.nullable().optional(),
-    cover: FILE_SCHEMA.nullable().optional(),
+    cover: PAGE_COVER_SCHEMA.nullable().optional(),
+    position: z
+      .discriminatedUnion("type", [
+        z.object({ type: z.literal("page_start") }).strict(),
+        z.object({ type: z.literal("page_end") }).strict(),
+        z.object({
+          type: z.literal("after_block"),
+          after_block: z.strictObject({ id: notionId("block") }),
+        }).strict(),
+      ])
+      .optional()
+      .describe("Insertion position under a page_id parent: page_start, page_end, or after_block."),
     notifications: NOTIFICATIONS,
     filter_properties: FILTER_PROPERTIES,
     verbose: VERBOSE,
@@ -155,11 +167,14 @@ const CreatePageParams = z
   .refine((v) => !(v.markdown && v.children), {
     message: "Pass either `markdown` or `children`, not both.",
   })
-  .refine((v) => !(v.template && (v.markdown || v.children)), {
+  .refine((v) => !(v.template && v.template.type !== "none" && (v.markdown || v.children)), {
     message: "Pass either a `template` or body content (`markdown`/`children`), not both — the Notion API rejects children alongside a template.",
   })
   .refine((v) => !(v.template?.type === "template_id" && !v.template.template_id), {
     message: "template.template_id is required when template.type is 'template_id'.",
+  })
+  .refine((v) => !(v.template && v.template.type !== "template_id" && v.template.template_id !== undefined), {
+    message: "template.template_id is only valid when template.type is 'template_id'.",
   });
 
 register({
@@ -209,6 +224,16 @@ register({
         },
       };
     }
+    if (params.position !== undefined && parent.type !== "page_id") {
+      return {
+        ok: false,
+        error: {
+          code: "position_parent_invalid",
+          message: "Page position is only supported under a page_id parent.",
+          fix: "Omit position for database/data-source rows or use a page_id parent.",
+        },
+      };
+    }
     const raw: Record<string, unknown> = { ...(params.properties ?? {}) };
     if (params.title && !raw.title) {
       raw.title = {
@@ -240,8 +265,10 @@ register({
     });
     if (!prepared.ok) return prepared;
     const { properties, warnings } = prepared;
-    // A template and explicit body content are mutually exclusive (API rule).
-    const children = params.template
+    // Explicit "none" is the same as omitting a template. Do not send
+    // a template field alongside explicit content in that case.
+    const template = params.template?.type === "none" ? undefined : params.template;
+    const children = template
       ? undefined
       : params.markdown
         ? parseMarkdownToBlocks(params.markdown)
@@ -264,9 +291,10 @@ register({
       parent: rowParent,
       properties,
       ...(inline.length ? { children: inline } : {}),
-      ...(params.template ? { template: params.template } : {}),
+      ...(template ? { template } : {}),
       ...(params.icon !== undefined ? { icon: params.icon } : {}),
       ...(params.cover !== undefined ? { cover: params.cover } : {}),
+      ...(params.position !== undefined ? { position: params.position } : {}),
       ...(params.notifications ? { notifications: params.notifications } : {}),
       ...filterPropertiesQuery(params.filter_properties, !params.verbose),
     };
@@ -511,6 +539,115 @@ register({
       })
     );
     return withWarnings({ ok: true, data: slimPage(response, verbose ?? false) }, prepared.warnings);
+  }),
+});
+
+// ──────────────────────────────────────────────────────────────────────────
+// update_page
+// ──────────────────────────────────────────────────────────────────────────
+
+const UpdatePageParams = z.preprocess(
+  wrapTitleShorthandInProperties,
+  z.strictObject({
+    page_id: notionId(),
+    properties: z
+      .record(z.string(), PROPERTY_VALUE_SCHEMA)
+      .optional()
+      .describe("Optional property updates (same shorthand/typed format as set_page_properties)."),
+    icon: ICON_SCHEMA.nullable().optional().describe("Set or clear (null) page icon (emoji, custom_emoji, native icon, external, or file_upload)."),
+    cover: PAGE_COVER_SCHEMA.nullable().optional().describe("Set or clear (null) page cover image (external or file_upload)."),
+    is_locked: z.boolean().optional().describe("Lock or unlock the page in Notion UI."),
+    template: z
+      .strictObject({
+        type: z.enum(["default", "template_id"]),
+        template_id: notionId().optional(),
+        timezone: z.string().optional(),
+      })
+      .optional()
+      .describe("Apply a data source template onto this page."),
+    erase_content: z
+      .boolean()
+      .optional()
+      .describe("Danger: erase all block content inside the page before applying updates or template."),
+    notifications: NOTIFICATIONS,
+    filter_properties: FILTER_PROPERTIES,
+    verbose: VERBOSE,
+  })
+  .refine((v) => !(v.template?.type === "template_id" && !v.template.template_id), {
+    message: "template.template_id is required when template.type is 'template_id'.",
+  })
+  .refine((v) => !(v.template?.type === "default" && v.template.template_id !== undefined), {
+    message: "template.template_id cannot be supplied when template.type is 'default'.",
+  })
+);
+
+register({
+  name: "update_page",
+  access: "write",
+  domain: "pages",
+  description:
+    "Update page presentation and properties (icon, cover, is_locked, template, erase_content, and properties). Prefer this for icons/covers/locking; set erase_content:true only to wipe existing page content.",
+  batchable: true,
+  schema: UpdatePageParams,
+  destructiveWhen: (item) =>
+    item.erase_content === true
+      ? "It sets erase_content=true, wiping all block content on the target page."
+      : null,
+  example: {
+    page_id: "<page-id>",
+    icon: { type: "icon", icon: { name: "gavel", color: "blue" } },
+    is_locked: false,
+  },
+  handler: tryHandler(async ({
+    page_id, properties, icon, cover, is_locked, template, erase_content,
+    notifications, filter_properties, verbose,
+  }) => {
+    // Read modifiers and notification controls alone do not authorize an
+    // empty page PATCH. Reject syntactic no-ops too (empty properties or
+    // erase_content:false), while preserving explicit clear/false values on
+    // other update fields that genuinely request a transition.
+    if (!(properties && Object.keys(properties).length > 0) &&
+        icon === undefined && cover === undefined && is_locked === undefined &&
+        template === undefined && erase_content !== true) {
+      return { ok: false, error: {
+        code: "no_updates",
+        message: "update_page requires at least one page property or presentation change.",
+        fix: "Pass properties, icon, cover, is_locked, template or erase_content; use get_page to read without modifying.",
+      } };
+    }
+    if (erase_content === true && destructiveGroupBlocked()) {
+      return {
+        ok: false,
+        error: {
+          code: "operation_not_allowed",
+          message: `erase_content: true wipes all block content on ${page_id}, and NOTION_BLOCKED_OPERATIONS blocks destructive operations on this server.`,
+          fix: "Omit erase_content (or set it false), or allow destructive operations.",
+        },
+      };
+    }
+    let preparedProperties: Record<string, unknown> | undefined;
+    let warnings: string[] = [];
+    if (properties !== undefined) {
+      const prepared = await prepareProperties(properties, () => rowSchemaForPage(page_id));
+      if (!prepared.ok) return prepared;
+      preparedProperties = prepared.properties;
+      warnings = prepared.warnings;
+    }
+    const notion = await getClient();
+    const response = await notion.pages.update(
+      asSdk<UpdatePageBody>({
+        page_id,
+        ...(preparedProperties !== undefined ? { properties: preparedProperties } : {}),
+        ...(icon !== undefined ? { icon } : {}),
+        ...(cover !== undefined ? { cover } : {}),
+        ...(is_locked !== undefined ? { is_locked } : {}),
+        ...(template !== undefined ? { template } : {}),
+        ...(erase_content !== undefined ? { erase_content } : {}),
+        ...(notifications ? { notifications } : {}),
+        ...filterPropertiesQuery(filter_properties, !verbose),
+      })
+    );
+    return withWarnings({ ok: true, data: slimPage(response, verbose ?? false) }, warnings);
   }),
 });
 
