@@ -13,13 +13,17 @@ const stub = {
   },
 };
 
-vi.mock("../src/services/notion.js", () => ({ getClient: async () => stub }));
+// Each test represents a new client lifetime. Production holds remain scoped
+// to a real client/authorization, not shared across unrelated fixtures.
+let activeClient = { ...stub };
+vi.mock("../src/services/notion.js", () => ({ getClient: async () => activeClient }));
 
 beforeAll(async () => {
   await initOperations();
 });
 
 beforeEach(() => {
+  activeClient = { ...stub };
   for (const group of Object.values(stub)) {
     for (const fn of Object.values(group)) fn.mockReset();
   }

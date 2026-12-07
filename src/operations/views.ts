@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isFullDatabase } from "../utils/notion-sdk-runtime.js";
+import { APIErrorCode, APIResponseError, RequestTimeoutError, UnknownHTTPResponseError, isFullDatabase } from "../utils/notion-sdk-runtime.js";
 import { getClient } from "../services/notion.js";
 import { clientAuthorizationPartition } from "../services/client-partition.js";
 import { register } from "./registry.js";
@@ -573,6 +573,26 @@ const dashboardWrites = new Map<AuthorizationPartition, Map<string, Promise<void
 // Never retain a map reference across an SDK await: another dashboard may
 // have removed the partition's final entry in the meantime.
 type PendingWidget = { kind: "unknown" } | { kind: "known"; id: string };
+
+// Version-matched @notionhq/client APIResponseError denotes an actual Notion
+// response, unlike timeout/connection/unknown-HTTP errors. Only explicit
+// noncommit response statuses clear a prearmed hold. Notion documents 429 and
+// 529 as requests it did not execute; write retries use the same distinction.
+function definitelyRejectedViewMutation(error: unknown): boolean {
+  if (!APIResponseError.isAPIResponseError(error)) return false;
+  if ([400, 401, 403, 404].includes(error.status)) return true;
+  return (error.status === 429 && error.code === APIErrorCode.RateLimited) ||
+    (error.status === 529 && error.code === APIErrorCode.ServiceOverload);
+}
+
+// Safe categories only: no provider message/body, credentials, or raw URLs.
+function safeViewMutationFailure(error: unknown): string {
+  if (APIResponseError.isAPIResponseError(error)) return `notion_${error.code}`;
+  if (RequestTimeoutError.isRequestTimeoutError(error)) return "sdk_timeout";
+  if (UnknownHTTPResponseError.isUnknownHTTPResponseError(error)) return "unclassified_http";
+  return "unclassified";
+}
+
 const pendingWidgetsByAuthorization = new Map<AuthorizationPartition, Map<string, PendingWidget>>();
 function rememberPendingWidget(partition: AuthorizationPartition, key: string, pendingWidget: PendingWidget): void {
   let pending = pendingWidgetsByAuthorization.get(partition);
@@ -784,10 +804,14 @@ register({
       view = await notion.views.create(asSdk<CreateViewBody>(body));
     } catch (error) {
       if (!pendingKey) throw error;
+      if (definitelyRejectedViewMutation(error)) {
+        forgetPendingWidget(partition, pendingKey);
+        throw error; // Preserve the safely normalized definitive SDK rejection.
+      }
       return { ok: false, error: {
         code: "dashboard_widget_verification_pending",
         message: `Widget "${name}" may have been created but the mutation response is unknown.`,
-        fix: "Reconcile Dashboard membership before another create_view or ensure_dashboard_widget.",
+        fix: `Reconcile native membership before another create (failure: ${safeViewMutationFailure(error)}).`,
       } };
     }
     if (pendingKey) {
@@ -796,9 +820,10 @@ register({
         message: "The Dashboard create response lacked a usable widget ID.",
         fix: "Reconcile native Dashboard membership before another create.",
       } };
-      // Raw create_view is intentionally non-idempotent; the returned stable ID
-      // ends this invocation's unknown-outcome hold. Other holds remain intact.
-      forgetPendingWidget(partition, pendingKey);
+      // The returned ID proves which mutation succeeded, not that Dashboard
+      // membership is already visible. Preserve the exact-ID hold until a
+      // subsequent ensure_dashboard_widget proves native membership/settings.
+      rememberPendingWidget(partition, pendingKey, { kind: "known", id: view.id });
     }
     return { ok: true, data: slimView(view, verbose ?? false) };
     };
@@ -974,11 +999,15 @@ register({
         ...(sorts ? { sorts } : {}),
         ...(configuration !== undefined ? { configuration } : {}),
       }));
-    } catch {
+    } catch (error) {
+      if (definitelyRejectedViewMutation(error)) {
+        forgetPendingWidget(partition, pendingKey);
+        throw error; // A verified provider rejection cannot have committed.
+      }
       return { ok: false, error: {
         code: "dashboard_widget_verification_pending",
         message: `Widget "${name}" may have been created, but its mutation response is unavailable.`,
-        fix: "Reconcile native Dashboard membership and saved settings; do not blindly retry create.",
+        fix: `Reconcile native membership and settings; do not retry (failure: ${safeViewMutationFailure(error)}).`,
       } };
     }
     if (!created || typeof created.id !== "string" || !created.id) {
