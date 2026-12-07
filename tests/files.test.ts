@@ -2327,6 +2327,26 @@ describe("upload_file active HTML and uncertain phase boundary", () => {
     expect(notionStub.fileUploads.send).not.toHaveBeenCalled();
     expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
   });
+  it.each(["file", "auto"] as const)(
+    "preserves ordinary HTML file attachment via %s when embed opt-in is disabled",
+    async (attach_as) => {
+      setActiveTransport("stdio");
+      notionStub.fileUploads.send.mockResolvedValue({
+        id: "fu-safe", status: "uploaded", content_type: "text/html",
+      });
+      notionStub.blocks.children.append.mockResolvedValue({ results: [{ id: "blk-1", type: "file" }] });
+      const res = await dispatch("upload_file", {
+        filename: "reference.html", content_type: "text/html", source,
+        attach_to: { block_id: "page-1", attach_as },
+      });
+      expect(res).toMatchObject({ ok: true, data: { block_type: "file" } });
+      expect(notionStub.fileUploads.create).toHaveBeenCalledTimes(1);
+      expect(notionStub.fileUploads.send).toHaveBeenCalledTimes(1);
+      expect(notionStub.blocks.children.append).toHaveBeenCalledTimes(1);
+      expect(notionStub.blocks.children.append.mock.calls[0][0].children[0].type).toBe("file");
+    },
+  );
+
   it("refuses an inaccessible local path before resolving it", async () => {
     const r = await dispatch("upload_file", { filename: "x.html", source: {type: "path", path: "/does/not/exist"}, attach_to });
     expect(r).toMatchObject({ ok: false, error: { code: "html_embed_not_allowed" } });
