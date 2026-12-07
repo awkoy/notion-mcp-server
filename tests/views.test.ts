@@ -360,6 +360,25 @@ describe("create_view", () => {
     expect(notionStub.views.create).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, false, true])(
+    "forwards linked-database title visibility %s without changing ordinary create semantics",
+    async (visibility) => {
+      notionStub.views.create.mockResolvedValue({ object: "view", id: "v-linked", type: "table", name: "Linked" });
+      const create_database = {
+        parent: { type: "page_id", page_id: "p-1" },
+        ...(visibility === undefined ? {} : { show_data_source_title: visibility }),
+      };
+      const res = await dispatch("create_view", {
+        data_source_id: "ds-1", name: "Linked", type: "table", create_database,
+      });
+      expect(res).toMatchObject({ ok: true, data: { id: "v-linked" } });
+      expect(notionStub.views.create).toHaveBeenCalledTimes(1);
+      const body = notionStub.views.create.mock.calls[0][0] as { create_database: Record<string, unknown> };
+      if (visibility === undefined) expect(body.create_database).not.toHaveProperty("show_data_source_title");
+      else expect(body.create_database).toHaveProperty("show_data_source_title", visibility);
+    },
+  );
+
   it("holds null linked create response without retry", async () => {
     notionStub.views.create.mockResolvedValueOnce(null);
     const res = await dispatch("create_view", {
