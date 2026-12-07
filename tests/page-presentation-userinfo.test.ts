@@ -38,7 +38,88 @@ describe("external page presentation URL contract", () => {
     }
   });
 
+  it("rejects malformed update fields, including after title shorthand preprocessing", async () => {
+    for (const input of [
+      { page_id: "p-1", properties: { title: "Fixture" }, unexpected: true },
+      { page_id: "p-1", is_locked: "false" },
+      { page_id: "p-1", erase_content: "false" },
+      { page_id: "p-1", icon: { type: "emoji", emoji: "⚖️", extra: true } },
+      { page_id: "p-1", cover: { type: "external", external: { url: "https://example.com/a.png", extra: true } } },
+      { page_id: "p-1", template: { type: "default", extra: true } },
+      { page_id: "p-1", template: { type: "template_id" } },
+    ]) {
+      expect(await dispatch("update_page", input)).toMatchObject({ ok: false });
+      assertNoSdk();
+    }
+  });
+
+  it("rejects no-op updates but preserves explicit clear and unlock", async () => {
+    for (const input of [
+      { page_id: "p-1" },
+      { page_id: "p-1", properties: {} },
+      { page_id: "p-1", erase_content: false },
+      { page_id: "p-1", verbose: true },
+    ]) {
+      expect(await dispatch("update_page", input)).toMatchObject({ ok: false, error: { code: "no_updates" } });
+      assertNoSdk();
+    }
+    expect(await dispatch("update_page", {
+      page_id: "p-1", icon: null, cover: null, is_locked: false,
+    })).toMatchObject({ ok: true });
+    expect(stub.pages.update).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      page_id: "p-1", icon: null, cover: null, is_locked: false,
+    }));
+  });
+
   describe.each(operations)("%s", (op) => {
+    describe.each(fields)("rejects nonpublic %s hosts", (field) => {
+      it.each([
+        "https://localhost./image.png",
+        "https://printer.lan./image.png",
+        "https://device.local./image.png",
+        "https://node.localhost./image.png",
+        "https://%6cocalhost./image.png",
+        "https://fixture.invalid./image.png",
+        "https://device.home.arpa/image.png",
+        "https://fixture.test/image.png",
+        "https://fixture.example/image.png",
+        "https://example..com/image.png",
+      ])("rejects %s before SDK access", async (url) => {
+        expect(await dispatch(op, { ...base(op), [field]: external(url) })).toMatchObject({ ok: false });
+        assertNoSdk();
+      });
+    });
+
+    it.each(fields)("rejects normalized IP literals and encoded credentials in %s", async (field) => {
+      for (const url of [
+        "https://127.1/image.png",
+        "https://2130706433/image.png",
+        "https://%31%32%37.0.0.1/image.png",
+        "https://192.0.2.1/image.png",
+        "https://[::ffff:127.0.0.1]/image.png",
+        "https://[2001:db8::1]/image.png",
+        "https://%75ser:%70ass@example.com/image.png",
+      ]) {
+        expect(await dispatch(op, { ...base(op), [field]: external(url) }), url).toMatchObject({ ok: false });
+        assertNoSdk();
+      }
+    });
+
+    it.each(fields)("preserves syntactically valid %s URLs without asserting reachability", async (field) => {
+      const urls = [
+        "https://example.com./image.png",
+        "https://%65xample.com/image.png",
+        "https://bücher.example.com/image.png",
+        "https://synthetic-not-a-reachability-check.example.net/image.png",
+      ];
+      const sdkCall = op === "create_page" ? stub.pages.create : stub.pages.update;
+      for (const url of urls) {
+        expect(await dispatch(op, { ...base(op), [field]: external(url) }), url).toMatchObject({ ok: true });
+        expect(sdkCall).toHaveBeenLastCalledWith(expect.objectContaining({ [field]: external(url) }));
+      }
+      expect(sdkCall).toHaveBeenCalledTimes(urls.length);
+      expect(op === "create_page" ? stub.pages.update : stub.pages.create).not.toHaveBeenCalled();
+    });
     it.each(fields)("rejects username/password userinfo in %s before SDK access", async (field) => {
       for (const url of [
         "https://fixture-user:fixture-password@example.com/image.png",
