@@ -1,6 +1,6 @@
 # Tools, calls and resources
 
-The [README](../README.md#tools-and-operations) lists the 50 operations. This page shows what a call looks like on the wire, which is mostly useful when you're debugging an agent or writing your own client. Models learn all of this from the tool schemas, so you don't need to teach it to them.
+The [README](../README.md#tools-and-operations) lists 51 registered operation names (49 canonical operations and 2 aliases). This page shows what a call looks like on the wire, which is mostly useful when you're debugging an agent or writing your own client. Models learn all of this from the tool schemas, so you don't need to teach it to them.
 
 ## Three tools
 
@@ -139,7 +139,9 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
 
 ## Batches
 
-Every mutating operation accepts `{ items: [...] }` and returns a result per item.
+Operations marked batchable accept `{ items: [...] }` and return a result per item. Not all writes are batchable (for example, `upload_file`). Unscoped `get_page_markdown` reads also support ordinary batches, but a batch containing **any** item with `heading` is rejected by dispatch before any Notion read, even when mixed with unscoped reads. Call heading-scoped reads as single payloads; the registry's general batchable metadata does not override this per-item constraint.
+
+For permitted batches:
 
 - `concurrency` runs up to 10 items in parallel (default 3).
 - `atomic: true` stops at the first failure and archives what the batch already created, best effort.

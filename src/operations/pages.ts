@@ -978,7 +978,7 @@ register({
   access: "read",
   domain: "pages",
   description:
-    "Return a page's body as Notion-rendered markdown. Optional heading selects a unique top-level section from one API read (no block-revision or attachment-byte proof); invalid or ambiguous scope fails closed. `truncated: true` or non-empty `unknown_block_ids` means the page is incomplete.",
+    "Return a page's body as Notion-rendered markdown. Optional heading selects a unique top-level section from one API read (no block-revision or attachment-byte proof); heading-scoped reads require a single payload and are rejected before any read inside a batch, including mixed batches; ordinary unscoped batches remain supported. Invalid or ambiguous scope fails closed. `truncated: true` or non-empty `unknown_block_ids` means the page is incomplete.",
   batchable: true,
   schema: GetPageMarkdownParams,
   example: { page_id: "<page-id>" },
