@@ -548,7 +548,7 @@ register({
 
 const UpdatePageParams = z.preprocess(
   wrapTitleShorthandInProperties,
-  z.object({
+  z.strictObject({
     page_id: notionId(),
     properties: z
       .record(z.string(), PROPERTY_VALUE_SCHEMA)

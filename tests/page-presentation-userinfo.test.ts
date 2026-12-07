@@ -26,6 +26,18 @@ const assertNoSdk = () => {
 };
 
 describe("external page presentation URL contract", () => {
+  it("rejects unknown update_page fields before accessing the SDK", async () => {
+    for (const input of [
+      { page_id: "p-1", is_locked: true, unexpected: "silently-lost" },
+      { page_id: "p-1", erase_content: true, eraze_content: false },
+      { page_id: "p-1", icon: { type: "emoji", emoji: "⚖️" }, is_loked: true },
+    ]) {
+      const result = await dispatch("update_page", input);
+      expect(result.ok).toBe(false);
+      assertNoSdk();
+    }
+  });
+
   describe.each(operations)("%s", (op) => {
     it.each(fields)("rejects username/password userinfo in %s before SDK access", async (field) => {
       for (const url of [
@@ -46,6 +58,23 @@ describe("external page presentation URL contract", () => {
         "file:///tmp/image.png",
         "data:image/png;base64,aaa",
         "not-a-url",
+      ]) {
+        const result = await dispatch(op, { ...base(op), [field]: external(url) });
+        expect(result.ok).toBe(false);
+        assertNoSdk();
+      }
+    });
+
+    it.each(fields)("rejects obvious local and IP-literal %s destinations before SDK access", async (field) => {
+      for (const url of [
+        "https://localhost/image.png",
+        "https://printer.lan/image.png",
+        "https://metadata.google.internal/latest",
+        "https://127.0.0.1/image.png",
+        "https://0x7f000001/image.png",
+        "https://169.254.169.254/latest/meta-data",
+        "https://[::1]/image.png",
+        "https://intranet/image.png",
       ]) {
         const result = await dispatch(op, { ...base(op), [field]: external(url) });
         expect(result.ok).toBe(false);
