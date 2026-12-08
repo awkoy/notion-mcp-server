@@ -4,6 +4,7 @@ import type { PageObjectResponse } from "@notionhq/client";
 import { getClient } from "../services/notion.js";
 import { clearWrite } from "../services/call-context.js";
 import { register } from "./registry.js";
+import { destructiveGroupBlocked } from "./access.js";
 import { tryHandler } from "../utils/handler.js";
 import { toErrorEnvelope } from "../utils/error.js";
 import {
@@ -1042,6 +1043,29 @@ const UpdatePageMarkdownParams = z.object({
   }
 });
 
+/**
+ * What one update_page_markdown call removes, or null when it only inserts or
+ * edits text. Replacing the body removes the blocks there now; with
+ * `allow_deleting_content`, Notion may also remove child pages and databases.
+ * Text edits through content_updates count as edits, like update_block.
+ */
+function markdownUpdateRemoves(item: {
+  content_updates?: unknown;
+  insert_content?: unknown;
+  allow_deleting_content?: unknown;
+}): string | null {
+  const childPages = item.allow_deleting_content === true;
+  if (item.content_updates !== undefined) {
+    return childPages
+      ? "With allow_deleting_content, its edits may remove child pages and databases from the page."
+      : null;
+  }
+  if (item.insert_content !== undefined) return null;
+  return `It replaces the whole page body, so the blocks on the page now are removed${
+    childPages ? ", child pages and databases included" : ""
+  }.`;
+}
+
 register({
   name: "update_page_markdown",
   access: "write",
@@ -1050,6 +1074,7 @@ register({
     "Targeted update_content search-and-replace (preferred), or legacy Markdown replace/insert. Return parser warnings and async task receipts. Replacing whole pages risks deleting inaccessible or truncated blocks; prefer content_updates.",
   batchable: true,
   schema: UpdatePageMarkdownParams,
+  destructiveWhen: (item) => markdownUpdateRemoves(item),
   example: {
     page_id: "<page-id>",
     markdown: "## Updated heading\n\nNew body.",
@@ -1059,6 +1084,25 @@ register({
     page_id, markdown, insert_content, content_updates,
     allow_deleting_content, markdown_version, allow_async,
   }): Promise<OperationResult<unknown>> => {
+    // The `destructive` group holds whole operations; this one removes
+    // content only in some calls, so those calls are refused here.
+    if (markdownUpdateRemoves({ content_updates, insert_content, allow_deleting_content }) &&
+        destructiveGroupBlocked()) {
+      return {
+        ok: false,
+        error: content_updates !== undefined
+          ? {
+              code: "operation_not_allowed",
+              message: `allow_deleting_content lets these edits remove child pages and databases from ${page_id}, and NOTION_BLOCKED_OPERATIONS blocks destructive operations on this server.`,
+              fix: "Leave allow_deleting_content out: Notion then refuses an edit that would remove a child page or database, and every other edit runs.",
+            }
+          : {
+              code: "operation_not_allowed",
+              message: `Replacing the whole body of ${page_id} removes the blocks on it, and NOTION_BLOCKED_OPERATIONS blocks destructive operations on this server.`,
+              fix: "Use content_updates for targeted edits or insert_content to add content; neither removes the rest of the page.",
+            },
+      };
+    }
     const notion = await getClient();
     const common = {
       page_id,

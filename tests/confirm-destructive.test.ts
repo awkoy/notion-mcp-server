@@ -8,7 +8,7 @@ import type { ElicitRequest, ElicitResult } from "@modelcontextprotocol/client";
 // tests/wrapper.test.ts, with the client side answering the prompt.
 
 const notionStub = {
-  pages: { retrieve: vi.fn(), update: vi.fn() },
+  pages: { retrieve: vi.fn(), update: vi.fn(), updateMarkdown: vi.fn() },
   databases: { retrieve: vi.fn(), update: vi.fn() },
   dataSources: { retrieve: vi.fn(), update: vi.fn() },
   blocks: { retrieve: vi.fn(), delete: vi.fn(), children: { append: vi.fn() } },
@@ -552,5 +552,109 @@ describe("confirm destructive: update_data_source deleting properties", () => {
       delete process.env.NOTION_BLOCKED_OPERATIONS;
       configureOperationAccess();
     }
+  });
+});
+
+describe("confirm destructive: update_page_markdown removing content", () => {
+  const replace = { page_id: "p-1", markdown: "## New body" };
+  const edit = { page_id: "p-1", content_updates: [{ old_str: "Old", new_str: "New" }] };
+
+  it("replacing the whole body is confirmed, and the prompt says the blocks are removed", async () => {
+    notionStub.pages.updateMarkdown.mockResolvedValue({ id: "p-1" });
+    await withFlag("true", async () => {
+      const { body } = await execute(client, "update_page_markdown", replace);
+      expect(body.ok).toBe(true);
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0].message).toContain("update_page_markdown");
+      expect(prompts[0].message).toContain('page "Roadmap"');
+      expect(prompts[0].message).toContain("replaces the whole page body");
+      expect(prompts[0].message).not.toContain("child pages");
+      expect(notionStub.pages.updateMarkdown).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("with allow_deleting_content the prompt names child pages and databases", async () => {
+    notionStub.pages.updateMarkdown.mockResolvedValue({ id: "p-1" });
+    await withFlag("true", async () => {
+      await execute(client, "update_page_markdown", { ...replace, allow_deleting_content: true });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0].message).toContain("child pages and databases included");
+    });
+  });
+
+  it("declined: the page is left alone", async () => {
+    answer = { action: "decline" };
+    await withFlag("true", async () => {
+      const { body } = await execute(client, "update_page_markdown", replace);
+      expect(body.error?.code).toBe("confirmation_declined");
+      expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
+    });
+  });
+
+  it("text edits and inserts do not prompt; edits that may remove child pages do", async () => {
+    notionStub.pages.updateMarkdown.mockResolvedValue({ id: "p-1" });
+    await withFlag("true", async () => {
+      await execute(client, "update_page_markdown", edit);
+      await execute(client, "update_page_markdown", {
+        page_id: "p-1", markdown: "Added", insert_content: { position: "end" },
+      });
+      expect(prompts).toHaveLength(0);
+      expect(notionStub.pages.updateMarkdown).toHaveBeenCalledTimes(2);
+
+      await execute(client, "update_page_markdown", { ...edit, allow_deleting_content: true });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0].message).toContain("may remove child pages and databases");
+    });
+  });
+
+  it("a batch asks once, about the replacing items only", async () => {
+    notionStub.pages.updateMarkdown.mockResolvedValue({ id: "p-1" });
+    await withFlag("true", async () => {
+      await execute(client, "update_page_markdown", { items: [replace, { ...edit, page_id: "p-2" }] });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0].message).toContain("1 of 2 items");
+    });
+  });
+
+  it("NOTION_BLOCKED_OPERATIONS=destructive refuses a replace or a removing edit without asking, and keeps text edits", async () => {
+    process.env.NOTION_BLOCKED_OPERATIONS = "destructive";
+    configureOperationAccess();
+    notionStub.pages.updateMarkdown.mockResolvedValue({ id: "p-1" });
+    try {
+      await withFlag("true", async () => {
+        const replaced = await execute(client, "update_page_markdown", replace);
+        expect(replaced.body.error?.code).toBe("operation_not_allowed");
+        expect(replaced.body.error?.message).toContain("Replacing the whole body of p-1");
+        expect(replaced.body.error?.fix).toContain("content_updates");
+
+        const removing = await execute(client, "update_page_markdown", { ...edit, allow_deleting_content: true });
+        expect(removing.body.error?.code).toBe("operation_not_allowed");
+        expect(removing.body.error?.fix).toContain("Leave allow_deleting_content out");
+
+        expect(prompts).toHaveLength(0);
+        expect(notionStub.pages.updateMarkdown).not.toHaveBeenCalled();
+
+        const edited = await execute(client, "update_page_markdown", edit);
+        expect(edited.body.ok).toBe(true);
+        const inserted = await execute(client, "update_page_markdown", {
+          page_id: "p-1", markdown: "Added", insert_content: { position: "start" },
+        });
+        expect(inserted.body.ok).toBe(true);
+        expect(notionStub.pages.updateMarkdown).toHaveBeenCalledTimes(2);
+      });
+    } finally {
+      delete process.env.NOTION_BLOCKED_OPERATIONS;
+      configureOperationAccess();
+    }
+  });
+
+  it("without NOTION_BLOCKED_OPERATIONS or the flag, a replace runs as before", async () => {
+    notionStub.pages.updateMarkdown.mockResolvedValue({ id: "p-1" });
+    await withFlag(undefined, async () => {
+      const { body } = await execute(client, "update_page_markdown", replace);
+      expect(body.ok).toBe(true);
+      expect(prompts).toHaveLength(0);
+      expect(notionStub.pages.updateMarkdown).toHaveBeenCalledTimes(1);
+    });
   });
 });

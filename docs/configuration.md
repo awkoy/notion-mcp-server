@@ -44,7 +44,9 @@ Operation access: 23/51 enabled (allow=read; block=(none))
 
 `upload_to_property` stays out of the group too. By default it appends to the files a property holds; `replace: true` overwrites the list, and Notion keeps no copy of the files it drops. While `destructive` is blocked, a `replace: true` call is refused with `operation_not_allowed`; without `replace` it appends as usual.
 
-**Limitations.** Apart from those two checks, control is per operation, not per parameter. `update_page_markdown` is a write operation that can replace a page's whole body, and blocking `destructive` does not disable it. For a guaranteed no-mutation deployment use `NOTION_ALLOWED_OPERATIONS=read` or `NOTION_READ_ONLY=true`. MCP prompts may still mention disabled operations, but running them is rejected.
+`update_page_markdown` stays out of the group as well. Inserting content and text edits through `content_updates` remove nothing. Replacing the whole body (`markdown` without `insert_content`) removes the blocks on the page, and `allow_deleting_content: true` lets Notion remove child pages and databases too. While `destructive` is blocked, a replace, or a `content_updates` call with `allow_deleting_content: true`, is refused with `operation_not_allowed`; inserts and other text edits run as usual. A text edit can still change or empty the text it matches, as `update_block` can.
+
+**Limitations.** Apart from those three checks, control is per operation, not per parameter. For a guaranteed no-mutation deployment use `NOTION_ALLOWED_OPERATIONS=read` or `NOTION_READ_ONLY=true`. MCP prompts may still mention disabled operations, but running them is rejected.
 
 ## Confirming destructive operations
 
@@ -55,7 +57,7 @@ How the question reaches the client depends on the protocol revision it speaks:
 - **2025-era clients** get an `elicitation/create` request.
 - **MCP 2026-07-28 clients** get an `input_required` result. The retry carries a sealed `requestState` that only matches the call it was minted for, so an answer can't be replayed onto a different call.
 
-An `update_data_source` call that sets a property to `null` is confirmed the same way, and the dialog names the properties it deletes. A schema update that deletes nothing doesn't prompt. An `upload_to_property` call with `replace: true` is confirmed the same way; one that appends doesn't prompt.
+An `update_data_source` call that sets a property to `null` is confirmed the same way, and the dialog names the properties it deletes. A schema update that deletes nothing doesn't prompt. An `upload_to_property` call with `replace: true` is confirmed the same way; one that appends doesn't prompt. So is an `update_page_markdown` call that replaces the whole body or passes `allow_deleting_content: true`; the dialog says what it removes. Inserts and other text edits don't prompt.
 
 What never prompts: restores (`restore_page`, and `delete_database` / `delete_data_source` with `in_trash: false`) and a `batch_mixed_blocks` call with no `delete` entry. A blocked operation is rejected with `operation_not_allowed` before anyone is asked.
 
