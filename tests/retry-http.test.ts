@@ -14,6 +14,7 @@ import { dispatch } from "../src/dispatch/index.js";
 import { getClient } from "../src/services/notion.js";
 import { withCallContext } from "../src/services/call-context.js";
 import { rateLimiter } from "../src/dispatch/rate-limit.js";
+import { configureOperationAccess } from "../src/operations/access.js";
 
 // node-fetch's own Response, as production gets it: its `headers` is
 // node-fetch's Headers class, not the global one.
@@ -100,6 +101,107 @@ describe("dispatch over the real SDK — retries", () => {
 
   beforeEach(() => {
     fetchStub.mockReset();
+  });
+
+  describe("native Markdown write boundaries", () => {
+    const anchored = {
+      page_id: PAGE, markdown: "New entry", markdown_version: "v2",
+      insert_content: { position: { type: "after_content", anchor: "## Action items" } },
+    };
+    const writes = [
+      ["create_page", { parent: { type: "page_id", page_id: PAGE }, title: "New page", markdown: "Body", markdown_version: "v2" }],
+      ["update_page_markdown", anchored],
+      ["add_page_comment", { page_id: PAGE, markdown: "Note", markdown_version: "v2" }],
+      ["add_discussion_comment", { discussion_id: PAGE, markdown: "Note", markdown_version: "v2" }],
+      ["update_comment", { comment_id: PAGE, markdown: "Note", markdown_version: "v2" }],
+    ] as const;
+
+    it.each(["NOTION_READ_ONLY", "NOTION_ALLOWED_OPERATIONS"])(
+      "enforces %s before every native Markdown write, single or batch", async (setting) => {
+        vi.stubEnv(setting, setting === "NOTION_READ_ONLY" ? "true" : "get_page");
+        configureOperationAccess();
+        try {
+          for (const [operation, payload] of writes) {
+            for (const input of [payload, { items: [payload] }]) {
+              expect(await dispatch(operation, input)).toMatchObject({
+                ok: false, error: { code: "operation_not_allowed" },
+              });
+            }
+          }
+          expect(fetchStub).not.toHaveBeenCalled();
+        } finally {
+          vi.unstubAllEnvs();
+          configureOperationAccess();
+        }
+      }
+    );
+
+    it.each(["v1", "v2", undefined])("forwards %s using the pinned API header", async (version) => {
+      const payload = {
+        page_id: PAGE, markdown: "New entry",
+        insert_content: { position: "end" },
+        ...(version ? { markdown_version: version } : {}),
+      };
+      script(ok({ object: "page_markdown", id: PAGE, markdown: "New entry", truncated: false, unknown_block_ids: [] }));
+      expect(await dispatch("update_page_markdown", payload)).toMatchObject({ ok: true });
+      expect(fetchStub).toHaveBeenCalledTimes(1);
+      const init = fetchStub.mock.calls[0][1];
+      expect(new Headers(init.headers).get("Notion-Version")).toBe("2026-03-11");
+      const body = JSON.parse(init.body);
+      if (version) expect(body.markdown_version).toBe(version);
+      else expect(body).not.toHaveProperty("markdown_version");
+    });
+
+    it.each(["Anchor matches no content", "Anchor matches more than one place"])(
+      "preserves upstream validation: %s, without retry", async (message) => {
+        const http = script({ status: 400, body: { object: "error", status: 400, code: "validation_error", message } });
+        const result = await dispatch("update_page_markdown", anchored);
+        expect(result).toMatchObject({ ok: false, error: { code: "validation_error", message: expect.stringContaining(message) } });
+        expect(http.methods).toEqual(["PATCH"]);
+      }
+    );
+
+    it.each(writes)("does not retry %s after an ambiguous server failure", async (operation, payload) => {
+      const http = script(notionError(500, "internal_server_error"));
+      expect(await dispatch(operation, payload)).toMatchObject({
+        ok: false, error: { code: "internal_server_error", fix: expect.stringMatching(/read the target back/i) },
+      });
+      expect(http.methods).toHaveLength(1);
+    });
+
+    it.each(writes)("does not repeat %s after a simulated lost response", async (operation, payload) => {
+      let simulatedRemoteApplications = 0;
+      fetchStub.mockImplementation(async () => {
+        simulatedRemoteApplications++;
+        throw Object.assign(new Error("simulated connection reset after write"), { code: "ECONNRESET" });
+      });
+      expect(await dispatch(operation, payload)).toMatchObject({ ok: false });
+      expect(fetchStub).toHaveBeenCalledTimes(1);
+      expect(simulatedRemoteApplications).toBe(1);
+    });
+
+    it("leaves uncertain anchored insertion for caller reconciliation, not a second mutation", async () => {
+      const inserted = "## Action items\nNew entry";
+      const http = script(
+        notionError(504, "gateway_timeout"),
+        ok({ object: "page_markdown", id: PAGE, markdown: inserted, truncated: false, unknown_block_ids: [] })
+      );
+      expect(await dispatch("update_page_markdown", anchored)).toMatchObject({
+        ok: false, error: { code: "gateway_timeout" },
+      });
+      expect(await dispatch("get_page_markdown", { page_id: PAGE, markdown_version: "v2" })).toMatchObject({
+        ok: true, data: { markdown: inserted },
+      });
+      expect(http.methods).toEqual(["PATCH", "GET"]);
+    });
+
+    it.each(writes)("propagates upstream access denial for %s without retry", async (operation, payload) => {
+      const http = script(notionError(403, "restricted_resource"));
+      expect(await dispatch(operation, payload)).toMatchObject({
+        ok: false, error: { code: "restricted_resource" },
+      });
+      expect(http.methods).toHaveLength(1);
+    });
   });
 
   describe("one retry layer, per request", () => {
