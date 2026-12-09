@@ -622,6 +622,15 @@ register({
         fix: "Pass { data_source_id, create_database: { parent: { type: 'page_id', page_id } }, name, type }.",
       } };
     }
+    // Linked database creation mutates its parent page, not a Dashboard row.
+    // Never silently discard Dashboard placement during this page write.
+    if (create_database && placement) {
+      return { ok: false, error: {
+        code: "invalid_linked_database_placement",
+        message: "Dashboard `placement` cannot be combined with `create_database`.",
+        fix: "Remove `placement`; use create_database.position to place the linked block on its parent page.",
+      } };
+    }
     if (position && (view_id || create_database)) {
       return { ok: false, error: {
         code: "invalid_view_position",

@@ -4,7 +4,8 @@ type Call = { method: string; args: unknown };
 const calls: Call[] = [];
 
 const notionStub = {
-  pages: { retrieve: vi.fn() },
+  pages: { retrieve: vi.fn(), update: vi.fn() },
+  blocks: { children: { append: vi.fn() } },
   databases: { retrieve: vi.fn(), create: vi.fn(), update: vi.fn() },
   dataSources: { retrieve: vi.fn() },
   views: {
@@ -635,6 +636,28 @@ describe("linked databases, view positioning, and data source title visibility",
     });
     expect(badPos).toMatchObject({ ok: false, error: { code: "invalid_view_position" } });
     expect(notionStub.views.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects linked create with Dashboard placement before any Notion read or page write", async () => {
+    const result = await dispatch("create_view", {
+      data_source_id: "ds-1",
+      name: "Must Not Be Created",
+      type: "table",
+      create_database: { parent: { type: "page_id", page_id: "p-1" } },
+      placement: { type: "new_row" },
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "invalid_linked_database_placement" },
+    });
+    expect(notionStub.views.create).not.toHaveBeenCalled();
+    expect(notionStub.views.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.dataSources.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.databases.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.pages.retrieve).not.toHaveBeenCalled();
+    expect(notionStub.pages.update).not.toHaveBeenCalled();
+    expect(notionStub.blocks.children.append).not.toHaveBeenCalled();
   });
 
   it("passes and slims show_data_source_title on create_database and update_database", async () => {
