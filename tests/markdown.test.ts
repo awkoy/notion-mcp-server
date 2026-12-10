@@ -148,3 +148,57 @@ describe("parseMarkdownToBlocks — GFM tables", () => {
     expect(blocks.map((b) => b.type)).toEqual(["paragraph", "table", "paragraph"]);
   });
 });
+
+describe("parseMarkdownToBlocks — placeholders and reference links", () => {
+  const parse = (md: string) => parseMarkdownToBlocks(md) as Block[];
+  const plain = (runs: any[]): string => runs.map((r) => r.text.content).join("");
+  const url = "https://example.com/setup";
+
+  it.each([
+    "Send Authorization: Bearer <token> with every call.",
+    "The method returns List<String>, not String.",
+    "Run git commit -m <title> in <file name>.",
+  ])("keeps angle brackets the author typed: %s", (md) => {
+    expect(plain(richText(parse(md)[0]))).toBe(md);
+  });
+
+  it("keeps them in headings, lists, to-dos, quotes, table cells and bold text", () => {
+    const blocks = parse("# Set <a-b>\n\n- Set <a-b>\n- [ ] Set <a-b>\n\n> Set <a-b>\n\n**Set <a-b>**");
+    expect(blocks.map((b) => plain(richText(b)))).toEqual(Array(5).fill("Set <a-b>"));
+    expect(richText(blocks[4])).toEqual([
+      { type: "text", text: { content: "Set <a-b>" }, annotations: { bold: true } },
+    ]);
+    const [table] = parse("| Header |\n|---|\n| Set <a-b> |");
+    expect(plain(table.table.children[1].table_row.cells[0])).toBe("Set <a-b>");
+  });
+
+  it.each([
+    ["a <!-- note -->b", "a b"],
+    ["a <b>bold</b> word", "a bold word"],
+    ['a <span color="red">red</span> word', "a red word"],
+    ['a <img src="x.png">b', "a b"],
+    ["a <mention-date/>b", "a b"],
+    ["a<br>\nb", "a\nb"],
+    ["<toggle>Title\n\nBody\n\n</toggle>", "Title"],
+  ])("still leaves out comments and HTML tags: %s", (md, text) => {
+    expect(plain(richText(parse(md)[0]))).toBe(text);
+  });
+
+  it.each(["[the guide][1]", "[the guide][]", "[the guide]"])("resolves the reference link %s", (link) => {
+    const blocks = parse(`Read ${link} first.\n\n[1]: ${url}\n[The Guide]: ${url}`);
+    expect(blocks).toEqual(parse(`Read [the guide](${url}) first.`));
+  });
+
+  it.each(["./docs/setup.md", "#setup", "mailto:a@example.com", `${url}/${"a".repeat(2000)}`])(
+    "keeps only the text of a reference to something other than a web url (%#)",
+    (target) => {
+      expect(richText(parse(`Read [the guide][1].\n\n[1]: ${target}`)[0])).toEqual([
+        { type: "text", text: { content: "Read the guide." } },
+      ]);
+    }
+  );
+
+  it("does not start sending a relative link that had no text before", () => {
+    expect(richText(parse("[<token>](./token.md)")[0])).toEqual([]);
+  });
+});
