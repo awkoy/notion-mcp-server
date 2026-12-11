@@ -19,6 +19,7 @@ import type {
   Delete,
   Text,
   Table,
+  Nodes,
 } from "mdast";
 
 type RichText =
@@ -52,7 +53,43 @@ const processor = unified().use(remarkParse).use(remarkGfm);
 export function parseMarkdownToBlocks(markdown: string): NotionBlock[] {
   if (!markdown.trim()) return [];
   const tree = processor.parse(markdown) as Root;
-  return tree.children.flatMap(convertBlock);
+  return resolveInline(tree).children.flatMap(convertBlock);
+}
+
+// Markdown reads `<token>` as an HTML tag and `[text][1]` as a reference,
+// which the converters below don't handle. This turns them into text and links.
+function resolveInline(tree: Root): Root {
+  const urls = new Map<string, string>();
+  const closedTags = new Set<string>();
+  const collect = (node: Nodes): void => {
+    if (node.type === "definition" && !urls.has(node.identifier)) urls.set(node.identifier, node.url);
+    if (node.type === "html") {
+      for (const [, name] of node.value.matchAll(/<\/([a-z][a-z\d-]*)/gi)) closedTags.add(name.toLowerCase());
+    }
+    if ("children" in node) node.children.forEach(collect);
+  };
+  collect(tree);
+
+  const resolve = (node: Nodes): Nodes => {
+    if (node.type === "html" && isPlaceholder(node.value, closedTags)) return { type: "text", value: node.value };
+    // A link Notion may refuse stays as it is: giving it text could start sending it.
+    if (!("children" in node) || (node.type === "link" && !isWebUrl(node.url))) return node;
+    const children = node.children.map(resolve);
+    const url = node.type === "linkReference" ? urls.get(node.identifier) : undefined;
+    return (isWebUrl(url) ? { type: "link", url, children } : { ...node, children }) as Nodes;
+  };
+  return resolve(tree) as Root;
+}
+
+/** An opening tag with no attribute value that nothing in the document closes. */
+function isPlaceholder(html: string, closedTags: Set<string>): boolean {
+  const name = /^<([a-z][a-z\d-]*)(?=[\s>])[^=]*(?<!\/)>$/i.exec(html)?.[1].toLowerCase();
+  return name !== undefined && !["br", "hr", "wbr"].includes(name) && !closedTags.has(name);
+}
+
+// Notion refuses the whole request over one invalid or overlong url.
+function isWebUrl(url: string | undefined): boolean {
+  return url !== undefined && url.length <= 2000 && /^https?:\/\/\S+$/i.test(url) && URL.canParse(url);
 }
 
 function convertBlock(node: RootContent): NotionBlock[] {
@@ -267,11 +304,15 @@ function pushPhrasing(
       }
       return;
     }
+    case "linkReference":
+      // Not resolved to a web url, so only its text is kept.
+      for (const c of node.children) pushPhrasing(c, annotations, out);
+      return;
     case "break":
       out.push(textRT("\n", annotations));
       return;
     default:
-      // Unhandled inline (image inside paragraph already promoted; html, footnote, etc.)
+      // Unhandled inline (image inside paragraph already promoted; html tag, footnote, etc.)
       return;
   }
 }
