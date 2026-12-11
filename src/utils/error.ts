@@ -100,7 +100,7 @@ const ERROR_MESSAGES: Record<string, ErrorEntry> = {
   },
   [NotionErrorCode.Unauthorized]: {
     message: "The bearer token is not valid.",
-    fix: "Set the NOTION_TOKEN environment variable to a valid Notion integration token (starts with `ntn_` or `secret_`).",
+    fix: "Notion rejected NOTION_TOKEN: it is mistyped, revoked or expired. A personal access token expires at the end of the period picked when it was created (one year by default), and an integration token with rotation turned on is replaced on a schedule. Create a new token at https://app.notion.com/developers/tokens, put it in NOTION_TOKEN in your MCP client config and restart the server.",
   },
   [NotionErrorCode.InvalidApiKey]: {
     message: "The API key is invalid.",
