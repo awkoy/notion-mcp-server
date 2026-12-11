@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.6.2] - 2026-12-11
+
+### Fixed
+
+- **`update_page_markdown` asks before it removes content.** Replacing a page's whole body removes the blocks on it, and `allow_deleting_content` lets Notion remove child pages and databases, yet `NOTION_CONFIRM_DESTRUCTIVE` never asked about such a call and `NOTION_BLOCKED_OPERATIONS=destructive` did not stop it. Such calls now open a confirmation that says what they remove, and they are refused with `operation_not_allowed` while the destructive group is blocked. Inserts and text edits through `content_updates` run as before.
+- **`query_view` says when rows were cut.** With `paginate` and `page_limit` it could return fewer rows than the view holds and still report `truncated: false`. `truncated` is now always present and is `true` when `page_limit` cut rows, Notion reports more pages, a cursor is missing or repeats, or `total_count` is larger than the rows returned. `incomplete` and `incomplete_reason` (`incomplete_reasons` with `paginate`) say when Notion itself cut the result. The query job is deleted when the call ends, so the one-shot result no longer carries `next_cursor`: no operation accepted it. Contributed by @insane66613 in #158.
+- **Markdown keeps `<placeholders>` and reference links.** In the `markdown` of `create_page`, `append_blocks`, `update_block` and `batch_mixed_blocks`, text such as `Bearer <token>` or `List<String>` was read as an HTML tag and dropped, and a reference link such as `[the guide][1]` lost its text, while the call still returned `ok: true`. An opening tag with no attribute value that nothing in the document closes is now kept as typed. A reference link to an absolute `http(s)` URL becomes a link, and any other reference keeps its text. Real inline HTML such as `<b>bold</b>`, comments and `<br>` is handled as before. Contributed by @agerescue in #172.
+
+### Changed
+
+- `@notionhq/client` 5.33.0 (was 5.31.1) (#167, #171). The server still sends Notion-Version 2026-03-11, so requests and responses are unchanged.
+- Dev toolchain: `vitest` 5.1.2 (was 5.1.0) and `@types/node` 26.6.11 (#167, #171), `cross-spawn` 7.1.2 and 6.0.10 (#168), `actions/setup-node` 7.2.0 (#170). No runtime impact.
+
 ## [3.6.1] - 2026-11-27
 
 ### Fixed
