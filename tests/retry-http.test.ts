@@ -214,6 +214,50 @@ describe("dispatch over the real SDK — retries", () => {
       expect(http.methods).toEqual(["DELETE", "DELETE"]);
     });
 
+    it.each([
+      [500, "internal_server_error"],
+      [503, "service_unavailable"],
+      [504, "gateway_timeout"],
+    ] as const)("holds linked create on uncertain HTTP %i with exactly one POST", async (status, code) => {
+      const http = script(notionError(status, code, { headers: NOW }),
+        ok({ object: "view", id: "v-duplicate", name: "Linked", type: "table" }));
+      const res = await dispatch("create_view", {
+        data_source_id: BLOCK, name: "Linked", type: "table",
+        create_database: { parent: { type: "page_id", page_id: PAGE } },
+      });
+      expect(res).toMatchObject({ ok: false, error: {
+        code: "linked_database_outcome_unknown", fix: expect.stringContaining("Do not retry"),
+      } });
+      expect(http.methods).toEqual(["POST"]);
+    });
+
+    it.each([
+      [400, "validation_error"],
+      [403, "restricted_resource"],
+      [404, "object_not_found"],
+    ] as const)("preserves definitive linked-create HTTP %i without retry", async (status, code) => {
+      const http = script(notionError(status, code, { headers: NOW }),
+        ok({ object: "view", id: "v-duplicate", name: "Linked", type: "table" }));
+      const res = await dispatch("create_view", {
+        data_source_id: BLOCK, name: "Linked", type: "table",
+        create_database: { parent: { type: "page_id", page_id: PAGE } },
+      });
+      expect(errorCode(res)).toBe(code);
+      expect(http.methods).toEqual(["POST"]);
+    });
+
+    it("holds a linked database create on 529 without another HTTP request", async () => {
+      const http = script(notionError(529, "service_overload", { headers: NOW }),
+        ok({ object: "view", id: "v-duplicate", name: "Linked", type: "table" }));
+      const res = await dispatch("create_view", {
+        data_source_id: BLOCK, name: "Linked", type: "table",
+        create_database: { parent: { type: "page_id", page_id: PAGE } },
+      });
+      expect(res).toMatchObject({ ok: false, error: {
+        code: "linked_database_outcome_unknown", fix: expect.stringContaining("Do not retry"),
+      } });
+      expect(http.methods).toEqual(["POST"]);
+    });
     it("retries a 529 and succeeds", async () => {
       const http = script(notionError(529, "service_overload", { headers: NOW }), ok());
       const res = (await dispatch("delete_block", { block_id: BLOCK })) as OperationResult;

@@ -104,10 +104,20 @@ class PacedClient extends Client {
   override request<ResponseBody extends object>(
     args: Parameters<Client["request"]>[0]
   ): Promise<ResponseBody> {
+    const retry = requestRetryOpts(args.method, currentCall());
+    // A linked database creates both a page block and a view. The SDK's
+    // overload retry policy is not proof that this compound write did not run.
+    // Preserve the original 529 for native reconciliation; do not repeat it.
+    if (args.method.toUpperCase() === "POST" && args.body?.create_database !== undefined) {
+      const shouldRetry = retry.shouldRetry;
+      retry.shouldRetry = (error) =>
+        (error as { status?: unknown } | null)?.status !== 529
+        && (shouldRetry?.(error) ?? false);
+    }
     return withRetry(async () => {
       await rateLimiter.acquire();
       return super.request<ResponseBody>(args);
-    }, requestRetryOpts(args.method, currentCall()));
+    }, retry);
   }
 }
 
