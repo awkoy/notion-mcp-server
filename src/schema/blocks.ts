@@ -4,6 +4,7 @@ import { ICON_SCHEMA } from "./icon.js";
 import { RICH_TEXT_ITEM_REQUEST_SCHEMA } from "./rich-text.js";
 import { preprocessJson } from "./preprocess.js";
 import { LANGUAGE_SCHEMA } from "./lang.js";
+import { notionId } from "./id.js";
 import { EXTERNAL_FILE_SCHEMA, FILE_UPLOAD_SCHEMA } from "./file.js";
 
 // Only `type` is a request field. `object`, `created_time`, `has_children`,
@@ -137,6 +138,57 @@ const IMAGE_CAPTION = {
     .describe("Image caption"),
 };
 
+/** Operator opt-in for uploaded-file embeds; MIME is not a safety review. */
+export function uploadedEmbedEnabled(): boolean {
+  return process.env.NOTION_ALLOW_HTML_EMBEDS?.trim().toLowerCase() === "true";
+}
+
+// Same mutually exclusive URL / uploaded-file contract as PR #162.
+export const EMBED_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
+  type: z.literal("embed").describe("Embed block type (external URL or uploaded HTML file_upload)"),
+  embed: z.union([
+    z.object({
+      url: z.url({ protocol: /^https?$/ }).describe("External http/https embed URL."),
+      caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
+    }).strict(),
+    z.object({
+      type: z.literal("file_upload").optional(),
+      file_upload: z.object({ id: notionId().describe("Uploaded file_upload ID.") }),
+      caption: z.array(RICH_TEXT_ITEM_REQUEST_SCHEMA).optional(),
+    }).strict(),
+  ]),
+});
+
+export function hasUploadedEmbed(body: unknown): boolean {
+  return !!body && typeof body === "object" &&
+    ("file_upload" in body || ("type" in body && body.type === "file_upload"));
+}
+
+/** Validate and gate file-backed embeds even under legacy structured block wrappers. */
+function validateEmbedTree(block: unknown, ctx: z.RefinementCtx): void {
+  const stack: unknown[] = [block];
+  const seen = new WeakSet<object>();
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object" || seen.has(node)) continue;
+    seen.add(node);
+    const b = node as Record<string, unknown>;
+    if (b.type === "embed" || Object.hasOwn(b, "embed")) {
+      if (hasUploadedEmbed(b.embed) && !uploadedEmbedEnabled()) {
+        ctx.addIssue({ code: "custom", message: "Uploaded embeds require operator NOTION_ALLOW_HTML_EMBEDS=true." });
+      }
+      const parsed = EMBED_BLOCK_REQUEST_SCHEMA.safeParse({ ...b, type: b.type ?? "embed" });
+      if (!parsed.success) ctx.addIssue({ code: "custom", message: "Invalid embed: " + parsed.error.message });
+    }
+    // Notion permits an omitted type on nested request objects. Scan every
+    // body containing children, not just the explicitly typed body.
+    for (const body of Object.values(b)) {
+      if (body && typeof body === "object" && "children" in body && Array.isArray(body.children))
+        for (const child of body.children) stack.push(child);
+    }
+    if (Array.isArray(b.children)) for (const child of b.children) stack.push(child);
+  }
+}
 export const IMAGE_BLOCK_REQUEST_SCHEMA = BASE_BLOCK_REQUEST_SCHEMA.extend({
   type: z.literal("image").describe("Image block type"),
   image: z
@@ -185,6 +237,7 @@ export const BLOCK_INPUT_SCHEMA = z
       return `Block has no "${type}" body. A block is { "type": "${type}", "${type}": { ... } }.`;
     },
   })
+  .superRefine(validateEmbedTree)
   .describe(
     'A Notion block: { "type": "<name>", "<name>": { ... } }. Prefer `markdown` for prose.'
   );
