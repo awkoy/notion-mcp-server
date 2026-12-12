@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.6.3] - 2026-12-12
+
+### Fixed
+
+- **A rejected token gets a hint that fits.** When Notion answers `unauthorized`, the `fix` used to ask for a token starting with `ntn_` or `secret_`, which does not help when the token is right but has expired. Personal access tokens now expire (one year by default), and an integration token with rotation turned on is replaced on a schedule. The hint now says the token may be mistyped, revoked or expired, and links to https://app.notion.com/developers/tokens to create a new one.
+
 ## [3.6.2] - 2026-12-11
 
 ### Fixed
