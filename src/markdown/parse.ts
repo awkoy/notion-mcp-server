@@ -227,12 +227,12 @@ function codeFrom(node: Code): NotionBlock {
   return {
     type: "code",
     code: {
-      rich_text: [
+      rich_text: splitLongText([
         {
           type: "text" as const,
           text: { content: node.value },
         },
-      ],
+      ]),
       language: normalizeLanguage(node.lang),
     },
   };
@@ -263,7 +263,29 @@ function phrasingToRichText(
   for (const node of nodes) {
     pushPhrasing(node, annotations, out);
   }
-  return mergeAdjacent(out);
+  return splitLongText(mergeAdjacent(out));
+}
+
+// Notion refuses a request whose rich text holds more than 2000 characters in
+// one text object, so a long paragraph or code block is sent as consecutive
+// objects that share its annotations and link. A cut never lands between the
+// two halves of a surrogate pair.
+const MAX_TEXT_LENGTH = 2000;
+
+function splitLongText<T extends RichText>(items: T[]): T[] {
+  return items.flatMap((item) => {
+    if (item.type !== "text" || item.text.content.length <= MAX_TEXT_LENGTH) return [item];
+    const pieces: T[] = [];
+    const content = item.text.content;
+    for (let start = 0; start < content.length; ) {
+      let end = Math.min(start + MAX_TEXT_LENGTH, content.length);
+      const last = content.charCodeAt(end - 1);
+      if (end < content.length && last >= 0xd800 && last <= 0xdbff) end--;
+      pieces.push({ ...item, text: { ...item.text, content: content.slice(start, end) } });
+      start = end;
+    }
+    return pieces;
+  });
 }
 
 function pushPhrasing(
