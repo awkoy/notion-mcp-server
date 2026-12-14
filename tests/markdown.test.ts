@@ -202,3 +202,54 @@ describe("parseMarkdownToBlocks — placeholders and reference links", () => {
     expect(richText(parse("[<token>](./token.md)")[0])).toEqual([]);
   });
 });
+
+// Notion rejects a text object whose content is over 2000 characters.
+describe("parseMarkdownToBlocks — Notion text size limit", () => {
+  const contents = (block: Block): string[] => richText(block).map((r) => r.text.content);
+
+  it("splits a long paragraph into text objects of at most 2000 characters", () => {
+    const text = "a".repeat(2000) + "b".repeat(2000) + "c".repeat(5);
+    const [b] = parseMarkdownToBlocks(text) as Block[];
+    const parts = contents(b);
+    expect(parts.map((p) => p.length)).toEqual([2000, 2000, 5]);
+    expect(parts.join("")).toBe(text);
+  });
+
+  it("splits a long code block and keeps its text intact", () => {
+    const code = Array.from({ length: 400 }, (_, i) => `line ${i}`).join("\n");
+    expect(code.length).toBeGreaterThan(2000);
+    const [b] = parseMarkdownToBlocks("```ts\n" + code + "\n```") as Block[];
+    expect(b.type).toBe("code");
+    expect(b.code.language).toBe("typescript");
+    const parts = contents(b);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every((p) => p.length <= 2000)).toBe(true);
+    expect(parts.join("")).toBe(code);
+  });
+
+  it("keeps the annotations and link on every piece", () => {
+    const long = "x".repeat(2500);
+    const [b] = parseMarkdownToBlocks(`**[${long}](https://example.com)**`) as Block[];
+    const rt = richText(b);
+    expect(rt.length).toBe(2);
+    for (const r of rt) {
+      expect(r.annotations).toEqual({ bold: true });
+      expect(r.text.link).toEqual({ url: "https://example.com" });
+    }
+    expect(rt.map((r) => r.text.content).join("")).toBe(long);
+  });
+
+  it("does not cut a surrogate pair in two", () => {
+    const text = "a".repeat(1999) + "\u{1F600}" + "b";
+    const [b] = parseMarkdownToBlocks(text) as Block[];
+    const parts = contents(b);
+    expect(parts.every((p) => p.length <= 2000)).toBe(true);
+    expect(parts.join("")).toBe(text);
+    expect(parts[0]).toBe("a".repeat(1999));
+  });
+
+  it("leaves text of exactly 2000 characters as one object", () => {
+    const [b] = parseMarkdownToBlocks("z".repeat(2000)) as Block[];
+    expect(contents(b)).toEqual(["z".repeat(2000)]);
+  });
+});
