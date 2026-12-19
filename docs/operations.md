@@ -97,6 +97,39 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
+// create a native linked database block on a page pointing to an existing data source
+// Requires append_blocks permission as well as create_view; a views-only
+// allowlist must not grant page writes. Slim view results include parent.database_id
+// for follow-up views. Atomic batches with create_database are refused because
+// deleting a view cannot reliably undo the newly inserted linked block.
+// If a linked-create response is lost or lacks a view ID, the outcome is
+// linked_database_outcome_unknown. Do not replay: enumerate the host page's
+// children and reconcile the existing linked block/view identity first.
+{
+  "operation": "create_view",
+  "payload": {
+    "data_source_id": "<data-source-id>",
+    "name": "Linked Tasks",
+    "type": "table",
+    "create_database": {
+      "parent": { "type": "page_id", "page_id": "<page-id>" },
+      "position": { "type": "after_block", "block_id": "<block-id>" },
+      "show_data_source_title": false
+    }
+  }
+}
+
+// position a new view tab inside an existing database
+{
+  "operation": "create_view",
+  "payload": {
+    "database_id": "<database-id>",
+    "name": "Priority Queue",
+    "type": "list",
+    "position": { "type": "after_view", "view_id": "<existing-view-id>" }
+  }
+}
+
 // upload a file and place it on a page in one call
 {
   "operation": "upload_file",

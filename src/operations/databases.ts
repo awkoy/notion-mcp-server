@@ -64,6 +64,7 @@ const CreateDatabaseParams = z
       .optional()
       .describe("Not accepted here. Pass the schema as `properties`, which the server sends as initial_data_source."),
     is_inline: z.boolean().optional(),
+    show_data_source_title: z.boolean().optional().describe("Whether the database displays data source titles in the UI."),
     icon: ICON_SCHEMA.nullable().optional(),
     cover: FILE_SCHEMA.nullable().optional(),
     verbose: VERBOSE,
@@ -168,6 +169,9 @@ register({
         ? { database_type: params.database_type }
         : { initial_data_source: { properties: params.properties } }),
       is_inline: params.is_inline ?? false,
+      ...(params.show_data_source_title !== undefined
+        ? { show_data_source_title: params.show_data_source_title }
+        : {}),
       ...(params.icon !== undefined ? { icon: params.icon } : {}),
       ...(params.cover !== undefined ? { cover: params.cover } : {}),
     };
@@ -451,6 +455,7 @@ const UpdateDatabaseParams = z.object({
     .describe("Deprecated on the 2025-09-03 surface — properties live on the data source. Call update_data_source instead (there, null deletes a property). Rejected here so the migration is explicit."),
   is_inline: z.boolean().optional(),
   is_locked: z.boolean().optional(),
+  show_data_source_title: z.boolean().optional().describe("Toggle visibility of data source titles in Notion UI."),
   in_trash: z
     .boolean()
     .optional()
@@ -522,6 +527,9 @@ register({
       ...(params.description ? { description: params.description } : {}),
       ...(params.is_inline !== undefined ? { is_inline: params.is_inline } : {}),
       ...(params.is_locked !== undefined ? { is_locked: params.is_locked } : {}),
+      ...(params.show_data_source_title !== undefined
+        ? { show_data_source_title: params.show_data_source_title }
+        : {}),
       ...(params.icon !== undefined ? { icon: params.icon } : {}),
       ...(params.cover !== undefined ? { cover: params.cover } : {}),
     };
