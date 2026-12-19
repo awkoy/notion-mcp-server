@@ -106,6 +106,16 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
   }
 }
 
+// upload a self-contained HTML component as an interactive embed block
+{
+  "operation": "upload_file",
+  "payload": {
+    "source": { "type": "path", "path": "~/Desktop/timeline-widget.html" },
+    "content_type": "text/html",
+    "attach_to": { "block_id": "<page-or-block-id>", "attach_as": "embed", "caption": "Interactive timeline" }
+  }
+}
+
 // change a page without notifying anyone
 {
   "operation": "set_page_property",

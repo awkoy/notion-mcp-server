@@ -1,5 +1,5 @@
-import { BLOCK_INPUT_SCHEMA } from "../src/schema/blocks.js";
-import { describe, it, expect } from "vitest";
+import { BLOCK_INPUT_SCHEMA, EMBED_BLOCK_REQUEST_SCHEMA } from "../src/schema/blocks.js";
+import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { emitJsonSchema, registerSharedRef } from "../src/schema/emit.js";
 
@@ -76,5 +76,23 @@ describe("BLOCK_INPUT_SCHEMA", () => {
 
   it("rejects a block with no type", () => {
     expect(BLOCK_INPUT_SCHEMA.safeParse({ paragraph: {} }).success).toBe(false);
+  });
+});
+
+describe("uploaded embed canonical input and permission", () => {
+  const uploaded = { type: "embed", embed: { type: "file_upload", file_upload: { id: "fu" } } };
+  it("requires operator enablement even in a nested structured block", () => {
+    vi.stubEnv("NOTION_ALLOW_HTML_EMBEDS", "");
+    try {
+      expect(BLOCK_INPUT_SCHEMA.safeParse(uploaded).success).toBe(false);
+      expect(BLOCK_INPUT_SCHEMA.safeParse({type:"paragraph",paragraph:{rich_text:[],children:[uploaded]}}).success).toBe(false);
+      expect(BLOCK_INPUT_SCHEMA.safeParse({type:"paragraph",paragraph:{rich_text:[],children:[{embed:uploaded.embed}]}}).success).toBe(false);
+      expect(BLOCK_INPUT_SCHEMA.safeParse({type:"paragraph",paragraph:{rich_text:[],children:[{paragraph:{rich_text:[],children:[{embed:uploaded.embed}]}}]}}).success).toBe(false);
+      expect(BLOCK_INPUT_SCHEMA.safeParse({type:"embed",embed:{url:"https://example.com"}}).success).toBe(true);
+      vi.stubEnv("NOTION_ALLOW_HTML_EMBEDS","true");
+      expect(BLOCK_INPUT_SCHEMA.safeParse(uploaded).success).toBe(true);
+      expect(EMBED_BLOCK_REQUEST_SCHEMA.safeParse({...uploaded,embed:{...uploaded.embed,url:"https://example.com"}}).success).toBe(false);
+      expect(BLOCK_INPUT_SCHEMA.safeParse({...uploaded,embed:{...uploaded.embed,url:"https://example.com"}}).success).toBe(false);
+    } finally { vi.unstubAllEnvs(); }
   });
 });

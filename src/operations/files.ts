@@ -6,8 +6,10 @@ import { getClient, proxyAwareFetch } from "../services/notion.js";
 import { bodyStream, discardBody, fetchPublicUrl } from "../services/public-fetch.js";
 import { getActiveTransport } from "../config/http.js";
 import { register } from "./registry.js";
-import { destructiveGroupBlocked } from "./access.js";
+import { destructiveGroupBlocked, isOperationAllowed } from "./access.js";
+import { EMBED_BLOCK_REQUEST_SCHEMA, uploadedEmbedEnabled } from "../schema/blocks.js";
 import { tryHandler } from "../utils/handler.js";
+import { APIResponseError } from "../utils/notion-sdk-runtime.js";
 import { readCapped } from "../utils/read-capped.js";
 import { dotSegment, sensitiveZones, zoneOf, type Zone } from "../utils/upload-paths.js";
 import { slimFileUpload, slimList } from "../utils/slim.js";
@@ -509,6 +511,12 @@ const AttachToSchema = z
     caption: z.string().optional().describe("Caption for the new block, as plain text."),
     after: notionId("block").optional().describe("Append immediately after this block ID (legacy ordering)."),
     position: z.enum(["start", "end"]).optional().describe("Append at start or end. Preferred over `after`."),
+    attach_as: z
+      .enum(["auto", "file", "embed"])
+      .optional()
+      .describe(
+        "Override block attachment type. Use 'embed' only for operator-approved local-path or base64 .html/.htm uploads with NOTION_ALLOW_HTML_EMBEDS=true; URL-source embeds are refused. No HTML sanitization is performed. 'file' forces a file block, 'auto' follows the MIME."
+      ),
   })
   .refine((v) => !(v.after && v.position), {
     message: "Pass at most one of `after` or `position`.",
@@ -540,7 +548,7 @@ register({
   access: "write",
   domain: "files",
   description:
-    "Upload a file via Notion's file_uploads API. Handles single-part (one create + one send) and multi-part (create + N sends + complete) transparently.\n\nSource shapes:\n  • Local path:   `source: { type: \"path\", path: \"/abs/or/~/file.pdf\" }` (server reads the file directly — preferred for local files; filename is derived from the path if omitted). Confined to NOTION_UPLOAD_ROOT when it is set. Without it, refused over the HTTP transport, and over stdio refused for paths through a dot-named file or directory (~/.ssh, .env) or under system and app-data folders (/proc, /dev, ~/Library, %APPDATA%).\n  • Base64 bytes: `source: { type: \"base64\", data: \"<b64 string>\" }`\n  • Public URL:   `source: { type: \"url\", url: \"https://example.com/file.pdf\" }` (the server fetches it: http(s) only, public addresses only, redirects checked the same way, time-limited).\n\n`mode` is picked from the size when omitted: \"single\" up to 20 MiB, \"multi\" above. Files over NOTION_UPLOAD_MAX_BYTES (default 1 GiB) are refused before they are read; Notion's own limit is 5 MiB per file on free workspaces and 5 GiB on paid.\n\n`content_type` defaults to the type for the filename's extension; an extension the server does not know is sent as application/octet-stream and Notion resolves it from the filename.\n\nPass `attach_to` to place the file on a page in the same call — without it the result is a file_upload_id that nothing references yet.\n  • `attach_to: { block_id: \"<page-or-block-id>\", caption?: \"...\", position?: \"start\"|\"end\", after?: \"<block-id>\" }` — same placement fields as append_blocks.\n  • The block type follows the content type: image/* → image, video/* → video, audio/* → audio, application/pdf → pdf, anything else (CAD and 3D included) → file.\n  • The result then carries `block_id` and `block_type` next to `file_upload_id`. If the append fails after the upload, the error names the file_upload_id so it can be placed with append_blocks instead of re-uploaded.\n\nExample: `{ source: { type: \"path\", path: \"~/Desktop/chart.png\" }, attach_to: { block_id: \"<page-id>\", caption: \"Q3 revenue\" } }`",
+    "Upload a file via Notion's file_uploads API. Handles single-part (one create + one send) and multi-part (create + N sends + complete) transparently.\n\nSource shapes:\n  • Local path:   `source: { type: \"path\", path: \"/abs/or/~/file.pdf\" }` (server reads the file directly — preferred for local files; filename is derived from the path if omitted). Confined to NOTION_UPLOAD_ROOT when it is set. Without it, refused over the HTTP transport, and over stdio refused for paths through a dot-named file or directory (~/.ssh, .env) or under system and app-data folders (/proc, /dev, ~/Library, %APPDATA%).\n  • Base64 bytes: `source: { type: \"base64\", data: \"<b64 string>\" }`\n  • Public URL:   `source: { type: \"url\", url: \"https://example.com/file.pdf\" }` (the server fetches it: http(s) only, public addresses only, redirects checked the same way, time-limited).\n\n`mode` is picked from the size when omitted: \"single\" up to 20 MiB, \"multi\" above. Files over NOTION_UPLOAD_MAX_BYTES (default 1 GiB) are refused before they are read; Notion's own limit is 5 MiB per file on free workspaces and 5 GiB on paid.\n\n`content_type` defaults to the type for the filename's extension; an extension the server does not know is sent as application/octet-stream and Notion resolves it from the filename.\n\nPass `attach_to` to place the file on a page in the same call — without it the result is only a file_upload_id. `attach_to.attach_as` supports 'auto' (MIME-based), 'file' (ordinary attachment), and 'embed' (Notion-hosted HTML). URL sources cannot be embedded. Uploaded embeds require operator NOTION_ALLOW_HTML_EMBEDS=true and append_blocks permission; no HTML sanitization is performed. Unknown create/send/complete results require HOLD, not replay.\n  • `attach_to: { block_id: \"<page-or-block-id>\", caption?: \"...\", position?: \"start\"|\"end\", after?: \"<block-id>\" }` — same placement fields as append_blocks.\n  • The block type follows the content type: image/* → image, video/* → video, audio/* → audio, application/pdf → pdf, anything else (CAD and 3D included) → file.\n  • The result then carries `block_id` and `block_type` next to `file_upload_id`. If the append is definitively rejected, the error retains file_upload_id for a corrected attachment. If the append outcome is uncertain or lacks a block ID, attach_outcome_unknown requires native child-block reconciliation before any retry; never re-upload or blindly append again.\n\nExample: `{ source: { type: \"path\", path: \"~/Desktop/chart.png\" }, attach_to: { block_id: \"<page-id>\", caption: \"Q3 revenue\" } }`",
   batchable: false,
   schema: UploadFileParams,
   example: {
@@ -565,6 +573,22 @@ async function uploadFile({
   source,
   attach_to,
 }: z.infer<typeof UploadFileParams>): Promise<OperationResult> {
+  // A remote URL is not authorization to persist executable HTML in a
+  // workspace. Refuse this combination before DNS, network or file upload.
+  if (attach_to?.attach_as === "embed" && source.type === "url") {
+    return { ok: false, error: {
+      code: "remote_html_embed_refused",
+      message: "HTML embeds cannot be created from remote URL sources.",
+      fix: "Supply a reviewed local path or base64 HTML file for an embed; attach remote files as ordinary files instead.",
+    } };
+  }
+  if (attach_to?.attach_as === "embed" && (!uploadedEmbedEnabled() || !isOperationAllowed("append_blocks"))) {
+    return { ok: false, error: {
+      code: "html_embed_not_allowed",
+      message: "Uploaded HTML publication requires separate operator NOTION_ALLOW_HTML_EMBEDS=true and append_blocks permission.",
+      fix: "Use an ordinary file attachment or obtain operator approval. HTML is not sanitized by this server.",
+    } };
+  }
   // Resolved once: the policy check, the default filename and the read all
   // use the same real path.
   const resolvedPath =
@@ -596,6 +620,22 @@ async function uploadFile({
         code: "validation_error",
         message: `Could not infer content_type from filename "${effectiveFilename}": it has no extension, and Notion resolves the type from one or the other.`,
         fix: "Give `filename` its extension (e.g. \"report.pdf\"), or pass `content_type` explicitly (e.g. \"application/pdf\"). See https://developers.notion.com/docs/working-with-files-and-media for the supported types.",
+      },
+    };
+  }
+
+  // Check explicit embed compatibility before reading bytes or uploading.
+  const normalizedEffectiveType = effectiveType.split(";")[0].trim().toLowerCase();
+  const hasHtmlExtension = /\.(html?)$/i.test(effectiveFilename);
+  const isHtmlUpload = hasHtmlExtension &&
+    (normalizedEffectiveType === "text/html" || isOctetStream(normalizedEffectiveType));
+  if (attach_to?.attach_as === "embed" && !isHtmlUpload) {
+    return {
+      ok: false,
+      error: {
+        code: "unsupported_embed_type",
+        message: `attach_as='embed' requires an .html/.htm filename and compatible HTML MIME, received "${effectiveFilename}" ("${effectiveType}").`,
+        fix: "Use a .html or .htm filename with content_type 'text/html', or remove attach_as:'embed'.",
       },
     };
   }
@@ -633,9 +673,32 @@ async function uploadFile({
     if (!attach_to) return { ok: true, data };
     // For octet-stream, the type Notion resolved from the extension is the
     // one the block has to match.
-    const kind = blockTypeFor(
-      isOctetStream(effectiveType) && uploaded.content_type ? uploaded.content_type : effectiveType
-    );
+    const resolvedType =
+      isOctetStream(effectiveType) && uploaded.content_type ? uploaded.content_type : effectiveType;
+    if (attach_to.attach_as === "embed") {
+      const notionType = typeof uploaded.content_type === "string"
+        ? uploaded.content_type.split(";")[0].trim().toLowerCase()
+        : undefined;
+      // Notion can resolve the type from the extension, but the caller's
+      // declared text/html is not independent proof of the uploaded MIME.
+      // Never attach active HTML unless Notion confirms text/html.
+      if (notionType !== "text/html") {
+        return {
+          ok: false,
+          error: {
+            code: "embed_content_type_unverified",
+            message: `Uploaded as file_upload_id ${uploaded.id}, but Notion returned ${notionType ?? "no content_type"} rather than verified text/html for an interactive embed.`,
+            fix: "The upload succeeded; do not re-upload. Inspect the existing file_upload_id and its MIME before attaching it. Use a file block for non-HTML content.",
+          },
+        };
+      }
+    }
+    const kind =
+      attach_to.attach_as === "embed"
+        ? "embed"
+        : attach_to.attach_as === "file"
+          ? "file"
+          : blockTypeFor(resolvedType);
     const block = {
       object: "block",
       type: kind,
@@ -645,6 +708,21 @@ async function uploadFile({
         ...(attach_to.caption
           ? { caption: [{ type: "text", text: { content: attach_to.caption } }] }
           : {}),
+      },
+    };
+    const embedBlock: AppendBlockChildren[number] | undefined = kind === "embed" ? {
+      type: "embed",
+      embed: {
+        type: "file_upload", file_upload: { id: uploaded.id },
+        ...(attach_to.caption ? { caption: [{ type: "text", text: { content: attach_to.caption } }] } : {}),
+      },
+    } : undefined;
+    const validatedBlock = embedBlock ? EMBED_BLOCK_REQUEST_SCHEMA.safeParse(embedBlock) : undefined;
+    if (validatedBlock && !validatedBlock.success) return {
+      ok: false, error: {
+        code: "attach_failed",
+        message: "Upload " + uploaded.id + " completed but the generated embed is invalid: " + validatedBlock.error.message,
+        fix: "Do not re-upload. Inspect get_file_upload; no attachment was attempted.",
       },
     };
     // Same placement rule as append_blocks.
@@ -657,20 +735,49 @@ async function uploadFile({
       const appended = await notion.blocks.children.append(
         asSdk<AppendBlockBody>({
           block_id: attach_to.block_id,
-          children: asSdk<AppendBlockChildren>([block]),
+          children: embedBlock ? [embedBlock] : asSdk<AppendBlockChildren>([block]),
           ...(position ? { position } : {}),
         })
       );
       // Notion returns just the new block for end/after, but the full child
       // set for position "start" — the new block comes first either way.
+      const returned = appended?.results?.[0];
+      const blockId = returned?.id;
+      const returnedBody = returned && (returned as unknown as Record<string, unknown>)[kind];
+      const returnedUpload = returnedBody && typeof returnedBody === "object" && "file_upload" in returnedBody
+        ? returnedBody.file_upload : undefined;
+      const conflictingUpload = returnedUpload !== undefined &&
+        (!returnedUpload || typeof returnedUpload !== "object" || !("id" in returnedUpload) || returnedUpload.id !== uploaded.id);
+      if (typeof blockId !== "string" || !blockId.trim() || !returned || !("type" in returned) || returned.type !== kind || conflictingUpload) return {
+        ok: false,
+        error: {
+          code: "attach_outcome_unknown",
+          message: `Upload ${uploaded.id} completed and append returned without a matching block type and ID for ${attach_to.block_id}. The attachment may already exist.`,
+          fix: `Do not append again and do not re-upload. Inspect child blocks of ${attach_to.block_id} read-only; native embeds read back as signed URLs, not original upload IDs. Automatic exact identity recovery is unsupported. Keep on HOLD without independent proof.`,
+        },
+      };
       return {
         ok: true,
-        data: { ...data, block_id: appended.results[0]?.id, block_type: kind },
+        data: { ...data, block_id: blockId, block_type: kind },
       };
     } catch (err) {
-      // The upload itself succeeded and its id is still usable. A thrown
-      // error would hide that, and the caller would upload the same bytes
-      // again to get an id it already has.
+      // The upload is complete. A disconnected append may have committed
+      // its block before its response was lost. Never suggest replay until
+      // exact native child-block readback establishes the outcome.
+      const status = (err as { status?: unknown } | null)?.status;
+      const definiteRejection = err instanceof APIResponseError &&
+        typeof status === "number" &&
+        (status >= 400 && status < 500 && status !== 408 && status !== 409);
+      if (!definiteRejection) return {
+        ok: false,
+        error: {
+          code: "attach_outcome_unknown",
+          message: `Upload ${uploaded.id} completed, but appending its ${kind} block to ${attach_to.block_id} has an unknown outcome. The block may already exist.`,
+          fix: `Do not append again and do not re-upload. Inspect child blocks of ${attach_to.block_id} read-only, including pagination. Native embeds return signed URLs, not original upload IDs. Automatic exact identity recovery is unsupported. Keep on HOLD without independent proof; no rollback or retry-safety is claimed.`,
+        },
+      };
+      // A definitive Notion 4xx refusal means the append was rejected.
+      // Retain the uploaded id for a corrected, explicitly authorized call.
       const reason = err instanceof Error ? err.message : String(err);
       return {
         ok: false,
@@ -683,59 +790,66 @@ async function uploadFile({
     }
   };
 
-  if (effectiveMode === "single") {
-    const createBody: CreateFileUploadBody = {
-      mode: "single_part",
-      filename: effectiveFilename,
-      content_type: effectiveType,
-    };
-    const created = await notion.fileUploads.create(createBody);
-    const sendBody: SendFileUploadBody = {
-      file_upload_id: created.id,
-      file: {
-        filename: effectiveFilename,
-        data: new Blob([bytes], { type: effectiveType }),
-      },
-    };
-    const sent = await notion.fileUploads.send(sendBody);
-    return finish(sent);
-  }
-
-  const parts = splitIntoParts(bytes);
+  // A composed upload is not a replayable transaction. Preserve the phase
+  // and any known identity; do not recreate or automatically resume it.
+  const phaseError = (
+    phase: "create" | "send" | "complete",
+    error: unknown,
+    file_upload_id?: string,
+    part_number?: number,
+    partCount?: number,
+  ): OperationResult => {
+    const status = (error as { status?: unknown } | null)?.status;
+    const rejected = error instanceof APIResponseError && typeof status === "number" &&
+      status >= 400 && status < 500 && status !== 408 && status !== 409;
+    const reason = error instanceof Error ? error.message : String(error);
+    const part = part_number === undefined ? "" : " part " + part_number + "/" + partCount;
+    return { ok: false, error: {
+      code: rejected ? "upload_phase_rejected" : "upload_outcome_unknown",
+      message: "File upload " + phase + part + (file_upload_id ? " (" + file_upload_id + ")" : " (ID unavailable)") + ": " + reason,
+      upload_state: { phase, outcome: rejected ? "rejected" : "unknown",
+        ...(file_upload_id ? { file_upload_id } : {}),
+        ...(part_number === undefined ? {} : { part_number }) },
+      fix: "Do not reissue upload_file or create another upload. " +
+        (file_upload_id ? "Inspect get_file_upload for the known ID; status alone does not prove a specific part was committed. " :
+          "No authoritative ID is available; listing uploads by filename cannot prove identity. ") +
+        "Automatic resume and exact-once recovery are unsupported; HOLD until independently reconciled.",
+    } };
+  };
+  const parts = effectiveMode === "multi" ? splitIntoParts(bytes) : [bytes];
   const createBody: CreateFileUploadBody = {
-    mode: "multi_part",
+    mode: effectiveMode === "single" ? "single_part" : "multi_part",
     filename: effectiveFilename,
     content_type: effectiveType,
-    number_of_parts: parts.length,
+    ...(effectiveMode === "multi" ? { number_of_parts: parts.length } : {}),
   };
-  const created = await notion.fileUploads.create(createBody);
-
+  let created: Awaited<ReturnType<typeof notion.fileUploads.create>>;
+  try { created = await notion.fileUploads.create(createBody); }
+  catch (err) { return phaseError("create", err); }
+  if (typeof created?.id !== "string" || !created.id.trim())
+    return phaseError("create", new Error("Missing upload identity"));
   for (const [index, part] of parts.entries()) {
-    const partNumber = index + 1;
+    const partNumber = effectiveMode === "multi" ? index + 1 : undefined;
     const sendBody: SendFileUploadBody = {
       file_upload_id: created.id,
-      file: {
-        filename: effectiveFilename,
-        data: new Blob([part], { type: effectiveType }),
-      },
-      part_number: String(partNumber),
+      file: { filename: effectiveFilename, data: new Blob([part], { type: effectiveType }) },
+      ...(partNumber === undefined ? {} : { part_number: String(partNumber) }),
     };
-    try {
-      await notion.fileUploads.send(sendBody);
-    } catch (err) {
-      // Notion has no abort endpoint — the upload object expires on its
-      // own. Surface part number + upload id so the caller can either
-      // retry the upload from scratch or look up the dangling object.
-      const reason = err instanceof Error ? err.message : String(err);
-      throw new Error(
-        `Multi-part upload ${created.id} failed on part ${partNumber}/${parts.length}: ${reason}. The upload object will expire automatically; re-call upload_file to retry.`
-      );
-    }
+    let sent: Awaited<ReturnType<typeof notion.fileUploads.send>>;
+    try { sent = await notion.fileUploads.send(sendBody); }
+    catch (err) { return phaseError("send", err, created.id, partNumber, parts.length); }
+    // Multipart sends stay pending until complete; a matching ID alone
+    // cannot establish even a valid upload response, much less part identity.
+    const expectedStatus = effectiveMode === "single" ? "uploaded" : "pending";
+    if (sent?.id !== created.id || sent.status !== expectedStatus)
+      return phaseError("send", new Error("Unverified upload identity or status"), created.id, partNumber, parts.length);
+    if (effectiveMode === "single") return finish(sent);
   }
-
-  const completed = await notion.fileUploads.complete({
-    file_upload_id: created.id,
-  });
+  let completed: Awaited<ReturnType<typeof notion.fileUploads.complete>>;
+  try { completed = await notion.fileUploads.complete({ file_upload_id: created.id }); }
+  catch (err) { return phaseError("complete", err, created.id); }
+  if (completed?.id !== created.id || completed.status !== "uploaded")
+    return phaseError("complete", new Error("Unverified completed upload identity or status"), created.id);
   return finish(completed);
 }
 
@@ -888,7 +1002,7 @@ register({
             error: {
               code: "upload_failed",
               message: err instanceof Error ? err.message : String(err),
-              fix: "Nothing was written to the property. Retry the whole call.",
+              fix: "No property write was attempted. Do not recreate uploads without reconciliation.",
             },
           }));
           if (!res.ok) {
