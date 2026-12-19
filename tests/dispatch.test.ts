@@ -51,6 +51,8 @@ beforeAll(() => {
     example: { value: 1 },
     rollback: async (data) => {
       const id = (data as { id?: string })?.id;
+      // value 13 stands in for an entity Notion refuses to trash.
+      if (id === "created-13") throw new Error("cannot trash created-13");
       if (id) tracker.rolledBack.push(id);
     },
     handler: async ({ value }) => {
@@ -139,6 +141,26 @@ describe("dispatch — batch", () => {
     expect(tracker.rolledBack).toEqual(
       expect.arrayContaining(["created-100", "created-101"])
     );
+    expect((res as any).rollback_failures).toBeUndefined();
+    expect((res as any).warnings).toBeUndefined();
+  });
+
+  it("names a created item whose rollback failed, and still rolls back the rest", async () => {
+    tracker.rolledBack.length = 0;
+    const res = (await dispatch(FAKE_BATCH_OP, {
+      items: [{ value: 12 }, { value: 13 }, { value: -1 }],
+      atomic: true,
+    })) as any;
+    expect(res.ok).toBe(false);
+    expect(res.results[2].error.code).toBe("negative");
+    expect(res.rolled_back).toBe(1);
+    expect(tracker.rolledBack).toEqual(["created-12"]);
+    expect(res.rollback_failures).toEqual([
+      { index: 1, id: "created-13", error: { code: "internal_error", message: "cannot trash created-13" } },
+    ]);
+    expect(res.warnings).toEqual([
+      "Rollback failed for 1 item the batch created (index 1, id created-13). It is still in Notion: see rollback_failures, then remove or keep it.",
+    ]);
   });
 
   it("dedupes identical keyed batches without rerunning side effects", async () => {

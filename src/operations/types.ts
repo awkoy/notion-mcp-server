@@ -91,10 +91,20 @@ export type BatchResult<T = unknown> = {
   summary: { total: number; succeeded: number; failed: number };
   results: BatchItemResult<T>[];
   rolled_back?: number;
+  /** Created items an atomic batch could not roll back: they are still in Notion. */
+  rollback_failures?: RollbackFailure[];
   /** Additive metadata for a keyed batch; omitted for unkeyed batches. */
   idempotency_receipt?: IdempotencyReceipt;
-  /** Non-fatal notes about the envelope, e.g. an unknown top-level field that was ignored. */
+  /** Non-fatal notes about the batch, e.g. a failed rollback or an unknown top-level field that was ignored. */
   warnings?: string[];
+};
+
+export type RollbackFailure = {
+  /** Position of the created item in `items` and `results`. */
+  index: number;
+  /** Id of the page, database or view the item created, when its result had one. */
+  id?: string;
+  error: OperationError;
 };
 
 export type BatchEnvelope<T> = {

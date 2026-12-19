@@ -6,6 +6,7 @@ import type {
   OperationDef,
   OperationError,
   OperationResult,
+  RollbackFailure,
 } from "../operations/types.js";
 import { begin, complete, release } from "./idempotency.js";
 import { mapWithConcurrency } from "./concurrency.js";
@@ -334,6 +335,7 @@ async function runItems(
   const failed = results.length - succeeded;
 
   let rolledBack: number | undefined;
+  const rollbackFailures: RollbackFailure[] = [];
   if (atomic && failed > 0 && def.rollback && createdForRollback.length > 0) {
     rolledBack = 0;
     for (const { item } of createdForRollback) {
@@ -341,31 +343,45 @@ async function runItems(
       try {
         await def.rollback(item.data);
         rolledBack++;
-      } catch {
-        // best-effort: swallow rollback errors so we still return the original failure
+      } catch (error) {
+        // The batch still returns its original failure; the item that could
+        // not be undone is named so the caller can find and remove it.
+        const id = (item.data as { id?: unknown } | null)?.id;
+        rollbackFailures.push({
+          index: item.index,
+          ...(typeof id === "string" ? { id } : {}),
+          error: toErrorEnvelope(error),
+        });
       }
     }
   }
 
   const envelopeUnknown = Object.keys(payload).filter((k) => !BATCH_ENVELOPE_KEYS.has(k));
+  const warnings = [
+    ...(rollbackFailures.length
+      ? [
+          `Rollback failed for ${rollbackFailures.length} item${rollbackFailures.length > 1 ? "s" : ""} the batch created (${rollbackFailures.map((f) => `index ${f.index}${f.id ? `, id ${f.id}` : ""}`).join("; ")}). ${rollbackFailures.length > 1 ? "They are" : "It is"} still in Notion: see rollback_failures, then remove or keep ${rollbackFailures.length > 1 ? "them" : "it"}.`,
+        ]
+      : []),
+    ...(envelopeUnknown.length
+      ? [
+          `Ignored unknown batch field${envelopeUnknown.length > 1 ? "s" : ""} ${envelopeUnknown.map((k) => `"${k}"`).join(", ")}. A batch payload accepts: items, atomic, concurrency, idempotency_key.`,
+        ]
+      : []),
+  ];
   const batchResult: BatchResult = {
     ok: failed === 0,
     summary: { total: results.length, succeeded, failed },
     results,
     ...(rolledBack !== undefined ? { rolled_back: rolledBack } : {}),
-    ...(envelopeUnknown.length
-      ? {
-          warnings: [
-            `Ignored unknown batch field${envelopeUnknown.length > 1 ? "s" : ""} ${envelopeUnknown.map((k) => `"${k}"`).join(", ")}. A batch payload accepts: items, atomic, concurrency, idempotency_key.`,
-          ],
-        }
-      : {}),
+    ...(rollbackFailures.length ? { rollback_failures: rollbackFailures } : {}),
+    ...(warnings.length ? { warnings } : {}),
   };
 
   return { result: batchResult, ran };
 }
 
-export const BATCH_ENVELOPE_HELP = `Batch mode: pass { items: [...], atomic?: boolean, idempotency_key?: string, concurrency?: 1-10 }. Each item is validated independently; failures are reported per-item. atomic:true forces serial execution (concurrency=1) and triggers best-effort rollback of created entities on first failure; subsequent items are skipped with code:"aborted".`;
+export const BATCH_ENVELOPE_HELP = `Batch mode: pass { items: [...], atomic?: boolean, idempotency_key?: string, concurrency?: 1-10 }. Each item is validated independently; failures are reported per-item. atomic:true forces serial execution (concurrency=1) and triggers best-effort rollback of created entities on first failure; subsequent items are skipped with code:"aborted", and any created item that could not be rolled back is listed in rollback_failures with its index and id.`;
 
 export const _internal = { isBatchPayload, acceptedKeys, unknownKeyWarning };
 

@@ -141,7 +141,7 @@ Every id field (`page_id`, `block_id`, `database_id`, `view_id`, …) also accep
 Every mutating operation accepts `{ items: [...] }` and returns a result per item.
 
 - `concurrency` runs up to 10 items in parallel (default 3).
-- `atomic: true` stops at the first failure and archives what the batch already created, best effort.
+- `atomic: true` stops at the first failure and archives what the batch already created, best effort. `rolled_back` counts the items it undid. An item it could not undo stays in Notion and is listed in `rollback_failures` with its `index`, its `id` and the error, and a warning names it.
 - `idempotency_key` makes a retry safe. For 5 minutes the key stays bound to the operation, the items and `atomic`; `concurrency` can change.
   - The same batch again gets the first result back, marked `idempotency_receipt: { decision: "deduplicated" }`, and nothing runs twice.
   - A different batch under the same key fails with `idempotency_conflict`.

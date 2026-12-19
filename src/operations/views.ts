@@ -641,11 +641,8 @@ register({
     const id = (data as { id?: string } | null)?.id;
     if (!id) return;
     const notion = await getClient();
-    try {
-      await notion.views.delete({ view_id: id });
-    } catch {
-      /* ignore */
-    }
+    // A failure propagates so the batch lists the view in rollback_failures.
+    await notion.views.delete({ view_id: id });
   },
   handler: tryHandler(async ({
     data_source_id, database_id, view_id, placement,
