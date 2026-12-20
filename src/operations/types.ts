@@ -66,8 +66,8 @@ export type OperationDomain =
   | "views";
 
 export type OperationResult<T = unknown> =
-  | { ok: true; data: T; warnings?: string[] }
-  | { ok: false; error: OperationError };
+  | { ok: true; data: T; warnings?: string[]; idempotency_receipt?: IdempotencyReceipt }
+  | { ok: false; error: OperationError; idempotency_receipt?: IdempotencyReceipt };
 
 export type OperationError = {
   code: string;

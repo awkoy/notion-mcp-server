@@ -316,3 +316,77 @@ describe("unknown top-level fields are ignored with a warning, not rejected", ()
     expect(acceptedKeys(z.string())).toBeUndefined();
   });
 });
+
+describe("dispatch — idempotency_key on a single call", () => {
+  const RECEIPT_ACCEPTED = { decision: "accepted" };
+  const RECEIPT_REPLAYED = { decision: "deduplicated", replay_of: "original" };
+
+  it("runs once and replays the first result for the same key and payload", async () => {
+    const key = `single-${Date.now()}-replay`;
+    tracker.created.length = 0;
+    const first = (await dispatch(FAKE_BATCH_OP, { value: 300, idempotency_key: key })) as any;
+    expect(first).toEqual({ ok: true, data: { id: "created-300", value: 300 }, idempotency_receipt: RECEIPT_ACCEPTED });
+
+    const again = (await dispatch(FAKE_BATCH_OP, { idempotency_key: key, value: 300 })) as any;
+    expect(again).toEqual({ ok: true, data: { id: "created-300", value: 300 }, idempotency_receipt: RECEIPT_REPLAYED });
+    expect(tracker.created).toEqual(["created-300"]);
+  });
+
+  it("refuses the same key with another payload, and a second copy while the first runs", async () => {
+    const key = `single-${Date.now()}-conflict`;
+    tracker.created.length = 0;
+    const [one, two] = (await Promise.all([
+      dispatch(FAKE_BATCH_OP, { value: 310, idempotency_key: key }),
+      dispatch(FAKE_BATCH_OP, { value: 310, idempotency_key: key }),
+    ])) as any[];
+    expect(one.idempotency_receipt).toEqual(RECEIPT_ACCEPTED);
+    expect(two.error.code).toBe("idempotency_in_progress");
+
+    const other = (await dispatch(FAKE_BATCH_OP, { value: 311, idempotency_key: key })) as any;
+    expect(other.error.code).toBe("idempotency_conflict");
+    expect(other.error.message).toBe("The idempotency key is already bound to a different operation or payload.");
+    expect(tracker.created).toEqual(["created-310"]);
+  });
+
+  it("keeps an error result too, so the same key never runs the write again", async () => {
+    const key = `single-${Date.now()}-error`;
+    const first = (await dispatch(FAKE_BATCH_OP, { value: -5, idempotency_key: key })) as any;
+    expect(first.error.code).toBe("negative");
+    expect(first.idempotency_receipt).toEqual(RECEIPT_ACCEPTED);
+    const again = (await dispatch(FAKE_BATCH_OP, { value: -5, idempotency_key: key })) as any;
+    expect(again.error.code).toBe("negative");
+    expect(again.idempotency_receipt).toEqual(RECEIPT_REPLAYED);
+  });
+
+  it("does not take the key when the payload fails validation", async () => {
+    const key = `single-${Date.now()}-invalid`;
+    const bad = (await dispatch(FAKE_BATCH_OP, { value: "x", idempotency_key: key })) as any;
+    expect(bad.ok).toBe(false);
+    expect(bad).not.toHaveProperty("idempotency_receipt");
+    const fixed = (await dispatch(FAKE_BATCH_OP, { value: 320, idempotency_key: key })) as any;
+    expect(fixed.idempotency_receipt).toEqual(RECEIPT_ACCEPTED);
+  });
+
+  it("treats a null key as no key and refuses an empty one", async () => {
+    const plain = (await dispatch(FAKE_BATCH_OP, { value: 330, idempotency_key: null })) as any;
+    expect(plain).toEqual({ ok: true, data: { id: "created-330", value: 330 } });
+    const empty = (await dispatch(FAKE_BATCH_OP, { value: 331, idempotency_key: " " })) as any;
+    expect(empty.error.code).toBe("invalid_idempotency_key");
+  });
+
+  it("ignores the key on a read, with a warning", async () => {
+    const res = (await dispatch(FAKE_OP, { id: "r1", idempotency_key: "read-key" })) as any;
+    expect(res).toEqual({
+      ok: true,
+      data: { echo: "r1" },
+      warnings: ["Ignored idempotency_key: it applies to write operations, and a read is safe to repeat."],
+    });
+  });
+
+  it("never replays a batch result for a single call under the same key", async () => {
+    const key = `single-${Date.now()}-shape`;
+    await dispatch(FAKE_BATCH_OP, { value: 340, idempotency_key: key });
+    const batch = (await dispatch(FAKE_BATCH_OP, { items: [{ value: 340 }], idempotency_key: key })) as any;
+    expect(batch.error.code).toBe("idempotency_conflict");
+  });
+});

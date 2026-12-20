@@ -8,7 +8,7 @@ import type {
   OperationResult,
   RollbackFailure,
 } from "../operations/types.js";
-import { begin, complete, release } from "./idempotency.js";
+import { begin, beginSingle, complete, release } from "./idempotency.js";
 import { mapWithConcurrency } from "./concurrency.js";
 import { withCallContext } from "../services/call-context.js";
 import { buildValidationError } from "../utils/learning-error.js";
@@ -171,7 +171,93 @@ function runHandlerWithLimitAndRetry(
   });
 }
 
+const INVALID_IDEMPOTENCY_KEY: OperationResult = {
+  ok: false,
+  error: {
+    code: "invalid_idempotency_key",
+    message: "idempotency_key must be a non-empty string.",
+    fix: "Use a stable non-empty string for retries of the same request, or omit idempotency_key.",
+  },
+};
+
+const isValidIdempotencyKey = (key: unknown): key is string =>
+  typeof key === "string" && key.trim() !== "";
+
+/** The error for a key that is bound to another request, or still running. */
+function admissionRefusal(action: "conflict" | "pending", boundTo: string): OperationResult {
+  if (action === "conflict") {
+    return {
+      ok: false,
+      error: {
+        code: "idempotency_conflict",
+        message: `The idempotency key is already bound to a different ${boundTo}.`,
+        fix: "Retry the original request unchanged, or use a new idempotency key for a different mutation.",
+      },
+    };
+  }
+  return {
+    ok: false,
+    error: {
+      code: "idempotency_in_progress",
+      message: "A request with this idempotency key and payload is already in progress.",
+      fix: "Wait for the in-flight request to finish, then retry the same request.",
+    },
+  };
+}
+
+const READ_IDEMPOTENCY_WARNING =
+  "Ignored idempotency_key: it applies to write operations, and a read is safe to repeat.";
+
 async function runSingle(
+  def: OperationDef,
+  payload: RawPayload
+): Promise<OperationResult> {
+  if (typeof payload !== "object" || payload === null || !("idempotency_key" in payload)) {
+    return runSingleUnkeyed(def, payload);
+  }
+  // The key belongs to the call, not to the operation: it never reaches the
+  // schema, the handler or Notion.
+  const { idempotency_key: rawKey, ...rest } = payload as Record<string, unknown>;
+  // Clients that fill every optional field send null for "no key".
+  if (rawKey == null) return runSingleUnkeyed(def, rest);
+  if (!isValidIdempotencyKey(rawKey)) return INVALID_IDEMPOTENCY_KEY;
+  if (def.access === "read") {
+    return withWarning(await runSingleUnkeyed(def, rest), READ_IDEMPOTENCY_WARNING);
+  }
+
+  // A payload that fails validation never reaches Notion, so the key is not
+  // taken: the corrected retry can use the same key.
+  const parsed = def.schema.safeParse(rest);
+  if (!parsed.success) {
+    return { ok: false, error: buildValidationError(def, parsed.error) };
+  }
+
+  const admission = beginSingle(def.name, rawKey, rest);
+  if (admission.action === "deduplicated") {
+    return {
+      ...(admission.result as OperationResult),
+      idempotency_receipt: { decision: "deduplicated", replay_of: "original" },
+    };
+  }
+  if (admission.action === "conflict" || admission.action === "pending") {
+    return admissionRefusal(admission.action, "operation or payload");
+  }
+
+  // The result is kept whatever it is, an error included: once the handler
+  // has run, Notion may have changed, and the same key must not run it again.
+  let completed = false;
+  try {
+    const result = await runParsed(def, parsed.data, rest);
+    const accepted: OperationResult = { ...result, idempotency_receipt: { decision: "accepted" } };
+    complete(admission.key, admission.fingerprint, accepted);
+    completed = true;
+    return accepted;
+  } finally {
+    if (!completed) release(admission.key, admission.fingerprint);
+  }
+}
+
+async function runSingleUnkeyed(
   def: OperationDef,
   payload: RawPayload
 ): Promise<OperationResult> {
@@ -179,8 +265,16 @@ async function runSingle(
   if (!parsed.success) {
     return { ok: false, error: buildValidationError(def, parsed.error) };
   }
+  return runParsed(def, parsed.data, payload);
+}
+
+async function runParsed(
+  def: OperationDef,
+  params: unknown,
+  payload: RawPayload
+): Promise<OperationResult> {
   try {
-    const result = await runHandlerWithLimitAndRetry(def, parsed.data);
+    const result = await runHandlerWithLimitAndRetry(def, params);
     return withWarning(result, unknownKeyWarning(def, payload));
   } catch (error) {
     return { ok: false, error: toErrorEnvelope(error) };
@@ -197,16 +291,7 @@ async function runBatch(
   // keys were validated, null meant exactly that.
   if (rawIdempotencyKey == null) return (await runItems(def, payload, atomic)).result;
 
-  if (typeof rawIdempotencyKey !== "string" || rawIdempotencyKey.trim() === "") {
-    return {
-      ok: false,
-      error: {
-        code: "invalid_idempotency_key",
-        message: "idempotency_key must be a non-empty string.",
-        fix: "Use a stable non-empty string for retries of the same batch, or omit idempotency_key.",
-      },
-    };
-  }
+  if (!isValidIdempotencyKey(rawIdempotencyKey)) return INVALID_IDEMPOTENCY_KEY;
 
   const admission = begin(def.name, rawIdempotencyKey, payload.items, atomic);
   if (admission.action === "deduplicated") {
@@ -215,26 +300,8 @@ async function runBatch(
       idempotency_receipt: { decision: "deduplicated", replay_of: "original" },
     };
   }
-  if (admission.action === "conflict") {
-    return {
-      ok: false,
-      error: {
-        code: "idempotency_conflict",
-        message:
-          "The idempotency key is already bound to a different operation, items payload, or atomic mode.",
-        fix: "Retry the original request unchanged, or use a new idempotency key for a different mutation.",
-      },
-    };
-  }
-  if (admission.action === "pending") {
-    return {
-      ok: false,
-      error: {
-        code: "idempotency_in_progress",
-        message: "A request with this idempotency key and payload is already in progress.",
-        fix: "Wait for the in-flight request to finish, then retry the same request.",
-      },
-    };
+  if (admission.action === "conflict" || admission.action === "pending") {
+    return admissionRefusal(admission.action, "operation, items payload, or atomic mode");
   }
 
   // Until complete() runs, the key is pending and blocks every retry; release

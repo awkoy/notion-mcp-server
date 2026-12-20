@@ -115,9 +115,11 @@ If the payload is malformed, the error response includes the schema + a working 
 const WRITE_DESCRIPTION = `Run one Notion write operation by name. Archive, trash and delete operations remove content — confirm with the user before running them.
 
 Two ways to call:
-  • Single: { operation: "set_page_title", payload: { page_id, title } }
+  • Single: { operation: "set_page_title", payload: { page_id, title, idempotency_key?: "..." } }
   • Batch:  { operation: "set_page_title", payload: { items: [{page_id, title}, ...], atomic?: false, idempotency_key?: "...", concurrency?: 3 } }
 create_page, append_blocks, update_block and update_page_markdown also take a markdown string.
+
+A write whose reply was lost may already have happened. Send a new idempotency_key with each write; repeat the same key and payload to retry, and for 5 minutes the first result comes back instead of a second write.
 
 Responses are slimmed; pass verbose:true inside payload (single) or per item (batch) for the raw Notion object. Every id field (page_id, block_id, database_id, view_id, …) also accepts a Notion URL, as copied from Share → Copy link.
 

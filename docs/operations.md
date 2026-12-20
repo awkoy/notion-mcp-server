@@ -148,6 +148,21 @@ Every mutating operation accepts `{ items: [...] }` and returns a result per ite
   - A retry while the first call is still running fails with `idempotency_in_progress`.
   - A batch in which no item passed validation is not kept, so the corrected batch can reuse the key.
 
+## Retrying a single write
+
+When the reply to a write is lost, the write may already have happened, and sending it again can create a second page. A single (non-batch) write takes `idempotency_key` next to its own fields for this:
+
+```jsonc
+{ "operation": "create_page", "payload": { "parent": { "type": "page_id", "page_id": "<page-id>" }, "title": "Notes", "idempotency_key": "notes-2026-12-20" } }
+```
+
+- For 5 minutes the key stays bound to the operation and the payload. The same call again gets the first result back, marked `idempotency_receipt: { decision: "deduplicated" }`, and Notion is not called a second time. The first call's result carries `idempotency_receipt: { decision: "accepted" }`.
+- The result is kept even when it is an error, because a write that failed partway may have changed Notion. To send a different write, use a new key.
+- The same key with a different payload fails with `idempotency_conflict`, and a retry while the first call is still running fails with `idempotency_in_progress`.
+- A payload that fails validation never reaches Notion, so the key is not taken and the corrected call can reuse it.
+- A key is never shared between a single call and a batch, and a read ignores it with a warning.
+- Keys live in the server's memory: a restarted server has forgotten them.
+
 ## Fewer properties in a response
 
 `search_pages`, `create_page`, `set_page_title`, `set_page_property`, `set_page_properties`, `archive_page`, `trash_page` and `restore_page` take `filter_properties`, a list of property names or ids. Notion then returns only those properties.

@@ -45,19 +45,39 @@ function evictExpired(now: number): void {
   }
 }
 
-function fingerprint(operation: string, items: unknown[], atomic: boolean): string {
-  return createHash("sha256").update(stableStringify({ operation, items, atomic })).digest("hex");
+function digest(request: unknown): string {
+  return createHash("sha256").update(stableStringify(request)).digest("hex");
 }
 
+function fingerprint(operation: string, items: unknown[], atomic: boolean): string {
+  return digest({ operation, items, atomic });
+}
+
+/** Admit a batch call under its key. */
 export function begin(
   operation: string,
   idempotencyKey: string,
   items: unknown[],
   atomic: boolean
 ): IdempotencyAdmission {
+  return admit(idempotencyKey, fingerprint(operation, items, atomic));
+}
+
+/**
+ * Admit a single (non-batch) call under its key. Its fingerprint has its own
+ * shape, so a batch and a single call can never replay each other's result.
+ */
+export function beginSingle(
+  operation: string,
+  idempotencyKey: string,
+  payload: unknown
+): IdempotencyAdmission {
+  return admit(idempotencyKey, digest({ operation, payload }));
+}
+
+function admit(idempotencyKey: string, requestFingerprint: string): IdempotencyAdmission {
   evictExpired(Date.now());
 
-  const requestFingerprint = fingerprint(operation, items, atomic);
   const existing = cache.get(idempotencyKey);
   if (!existing) {
     cache.set(idempotencyKey, { state: "pending", fingerprint: requestFingerprint });
