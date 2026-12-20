@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.6.4] - 2026-12-20
+
+### Added
+
+- **A single write takes `idempotency_key`.** When the reply to a write is lost, the agent cannot tell whether it happened, and sending it again could create a second page. Batches already took a key; a single call ignored it as an unknown field. A single write now takes `idempotency_key` next to its own fields: for 5 minutes the same key and payload return the first result, marked `idempotency_receipt: { decision: "deduplicated" }`, and Notion is not called again. The same key with another payload fails with `idempotency_conflict`, and a second copy while the first is running fails with `idempotency_in_progress`. The result is kept even when it is an error, since a failed write may have changed Notion. A payload that fails validation does not take the key, and a read ignores it with a warning. Keys live in the server's memory, so a restarted server has forgotten them. The `notion_write` description now tells the model to send a key with each write.
+
+### Fixed
+
+- **Markdown text over 2000 characters reaches Notion.** A paragraph, heading, list item, table cell or code block longer than Notion's 2000-character limit for one text object failed the whole `create_page`, `append_blocks`, `update_block` or `batch_mixed_blocks` call with `validation_error`. Long text is now sent as consecutive text objects of at most 2000 characters that keep the original's annotations and link. Contributed by @HeyImBG in #173.
+- **An atomic batch names what it could not roll back.** When an item failed, the batch undid what it had created but swallowed rollback errors and reported only a `rolled_back` count, so the caller could not tell which created items were still in Notion. They are now listed in `rollback_failures` with their `index`, `id` and error, and a warning names them. Rolling back a view no longer hides its own error. Reported by @masboyalexandria in #174.
+
 ## [3.6.3] - 2026-12-12
 
 ### Fixed
