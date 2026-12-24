@@ -72,6 +72,10 @@ function resolveInline(tree: Root): Root {
 
   const resolve = (node: Nodes): Nodes => {
     if (node.type === "html" && isPlaceholder(node.value, closedTags)) return { type: "text", value: node.value };
+    if (node.type === "imageReference") {
+      const url = urls.get(node.identifier);
+      if (isWebUrl(url)) return { type: "image", url: url!, alt: node.alt };
+    }
     if (node.type === "html" && /^<br\s*\/?>$/i.test(node.value)) return { type: "break" };
     // A link Notion may refuse stays as it is: giving it text could start sending it.
     if (!("children" in node) || (node.type === "link" && !isWebUrl(node.url))) return node;
@@ -408,6 +412,10 @@ function pushPhrasing(
       out.push(text);
       return;
     }
+    case "imageReference":
+      // Not resolved to a web url, so only its name is kept.
+      out.push(textRT(node.alt || node.identifier, annotations));
+      return;
     default:
       // Unhandled inline (html tag, footnote, etc.)
       return;
@@ -415,7 +423,8 @@ function pushPhrasing(
 }
 
 function hasImage(node: Nodes): boolean {
-  return node.type === "image" || ("children" in node && node.children.some(hasImage));
+  if (node.type === "image" || node.type === "imageReference") return true;
+  return "children" in node && node.children.some(hasImage);
 }
 
 function textRT(content: string, annotations: Annotations): RichText {

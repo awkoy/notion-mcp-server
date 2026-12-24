@@ -363,3 +363,19 @@ describe("parseMarkdownToBlocks — images next to text", () => {
     expect(parse("see ![rel](./a.png) here")).toEqual(["paragraph:see rel here"]);
   });
 });
+
+describe("parseMarkdownToBlocks — reference images", () => {
+  const def = "\n\n[r]: https://x.io/r.png";
+
+  it("turns ![alt][ref] into an image block", () => {
+    const [b] = parseMarkdownToBlocks(`![alt][r]${def}`) as Block[];
+    expect(b.type).toBe("image");
+    expect(b.image.external.url).toBe("https://x.io/r.png");
+    expect(b.image.caption[0].text.content).toBe("alt");
+  });
+
+  it("keeps the name when the definition is not a web url", () => {
+    const [b] = parseMarkdownToBlocks("see ![alt][r]\n\n[r]: ./a.png") as Block[];
+    expect(richText(b)[0].text.content).toBe("see alt");
+  });
+});
