@@ -72,13 +72,26 @@ function resolveInline(tree: Root): Root {
 
   const resolve = (node: Nodes): Nodes => {
     if (node.type === "html" && isPlaceholder(node.value, closedTags)) return { type: "text", value: node.value };
+    if (node.type === "html" && /^<br\s*\/?>$/i.test(node.value)) return { type: "break" };
     // A link Notion may refuse stays as it is: giving it text could start sending it.
     if (!("children" in node) || (node.type === "link" && !isWebUrl(node.url))) return node;
     const children = node.children.map(resolve);
+    dropNewlinesAtBreaks(children);
     const url = node.type === "linkReference" ? urls.get(node.identifier) : undefined;
     return (isWebUrl(url) ? { type: "link", url, children } : { ...node, children }) as Nodes;
   };
   return resolve(tree) as Root;
+}
+
+// A source newline next to a `<br>` is the same line break, not a second one.
+function dropNewlinesAtBreaks(nodes: Nodes[]): void {
+  nodes.forEach((node, i) => {
+    if (node.type !== "break") return;
+    const before = nodes[i - 1];
+    const after = nodes[i + 1];
+    if (before?.type === "text") before.value = before.value.replace(/\r?\n$/, "");
+    if (after?.type === "text") after.value = after.value.replace(/^\r?\n/, "");
+  });
 }
 
 /** An opening tag with no attribute value that nothing in the document closes. */

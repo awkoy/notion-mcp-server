@@ -253,3 +253,25 @@ describe("parseMarkdownToBlocks — Notion text size limit", () => {
     expect(contents(b)).toEqual(["z".repeat(2000)]);
   });
 });
+
+describe("parseMarkdownToBlocks — <br>", () => {
+  const content = (md: string) => richText((parseMarkdownToBlocks(md) as Block[])[0]).map((r) => r.text.content).join("");
+
+  it("turns <br> into a newline", () => {
+    for (const br of ["<br>", "<br/>", "<br />", "<BR>"]) {
+      expect(content(`one${br}two`)).toBe("one\ntwo");
+    }
+    expect(content("**one<br>two**")).toBe("one\ntwo");
+  });
+
+  it("turns <br> in a table cell into a newline", () => {
+    const [table] = parseMarkdownToBlocks("| h |\n|---|\n| one<br>two |") as Block[];
+    expect(table.table.children[1].table_row.cells[0][0].text.content).toBe("one\ntwo");
+  });
+
+  it("does not double a newline written next to <br>", () => {
+    expect(content("a<br>\nb")).toBe("a\nb");
+    expect(content("a\n<br>b")).toBe("a\nb");
+    expect(content("a<br>\n<br>b")).toBe("a\n\nb");
+  });
+});
