@@ -108,7 +108,7 @@ function isWebUrl(url: string | undefined): boolean {
 function convertBlock(node: RootContent): NotionBlock[] {
   switch (node.type) {
     case "paragraph":
-      return [paragraphFrom(node)];
+      return paragraphFrom(node);
     case "heading":
       return [headingFrom(node)];
     case "list":
@@ -149,18 +149,64 @@ function tableFrom(node: Table): NotionBlock {
   };
 }
 
-function paragraphFrom(node: Paragraph): NotionBlock {
+function paragraphFrom(node: Paragraph): NotionBlock[] {
   if (node.children.length === 1 && node.children[0].type === "image") {
-    return imageFrom(node.children[0]);
+    return [imageFrom(node.children[0])];
   }
-  const inlineImage = node.children.find((c) => c.type === "image") as Image | undefined;
-  if (inlineImage && node.children.length === 1) {
-    return imageFrom(inlineImage);
+  const pieces = node.children.flatMap((child) => cutAtImages(child));
+  if (!pieces.some(isImageBlock)) return [textParagraph(phrasingToRichText(node.children))];
+  return wrapRuns(pieces, (run) => {
+    const richText = trimRichText(phrasingToRichText(run));
+    return richText.length ? [textParagraph(richText)] : [];
+  });
+}
+
+function textParagraph(richText: RichText[]): NotionBlock {
+  return { type: "paragraph", paragraph: { rich_text: richText } };
+}
+
+type Piece = PhrasingContent | NotionBlock;
+
+function isImageBlock(piece: Piece): piece is NotionBlock {
+  return "image" in piece;
+}
+
+// Notion has no inline images, so an image cuts the text around it and gets a
+// block of its own. Formatting and links carry over to the text on both sides.
+function cutAtImages(node: PhrasingContent, href?: string): Piece[] {
+  if (node.type === "image") return isWebUrl(node.url) ? [imageFrom(node, href)] : [node];
+  if (!("children" in node)) return [node];
+  const link = node.type === "link" && isWebUrl(node.url) ? node.url : href;
+  const pieces = node.children.flatMap((child) => cutAtImages(child, link));
+  if (!pieces.some(isImageBlock)) return [node];
+  return wrapRuns(pieces, (children) => [{ ...node, children } as PhrasingContent]);
+}
+
+/** Replaces each run of text between image blocks with `wrap(run)`. */
+function wrapRuns<T>(pieces: Piece[], wrap: (run: PhrasingContent[]) => T[]): Array<T | NotionBlock> {
+  const out: Array<T | NotionBlock> = [];
+  let run: PhrasingContent[] = [];
+  for (const piece of pieces) {
+    if (!isImageBlock(piece)) {
+      run.push(piece);
+      continue;
+    }
+    if (run.length) out.push(...wrap(run));
+    out.push(piece);
+    run = [];
   }
-  return {
-    type: "paragraph",
-    paragraph: { rich_text: phrasingToRichText(node.children) },
-  };
+  if (run.length) out.push(...wrap(run));
+  return out;
+}
+
+// The space or newline that separated text from an image would show up as a
+// stray blank at the edge of the new paragraph.
+function trimRichText(items: RichText[]): RichText[] {
+  const first = items[0];
+  if (first?.type === "text") first.text.content = first.text.content.trimStart();
+  const last = items[items.length - 1];
+  if (last?.type === "text") last.text.content = last.text.content.trimEnd();
+  return items.filter((item) => item.type !== "text" || item.text.content);
 }
 
 function headingFrom(node: Heading): NotionBlock {
@@ -188,9 +234,12 @@ function listItemBlock(
     firstParaIdx >= 0
       ? (item.children[firstParaIdx] as Paragraph)
       : ({ type: "paragraph", children: [] } as Paragraph);
-  const richText = phrasingToRichText(head.children);
+  // Images in the item's text become its first children.
+  const blocks = paragraphFrom(head);
+  const lead = blocks[0]?.type === "paragraph" ? blocks.shift() : undefined;
+  const richText = lead ? (lead.paragraph as { rich_text: RichText[] }).rich_text : [];
   const tail = item.children.filter((_, i) => i !== firstParaIdx);
-  const children = tail.flatMap(convertBlock);
+  const children = [...blocks, ...tail.flatMap(convertBlock)];
 
   if (isToDo) {
     return {
@@ -251,17 +300,19 @@ function codeFrom(node: Code): NotionBlock {
   };
 }
 
-function imageFrom(node: Image): NotionBlock {
+// An image block can't be clickable, so a linked image carries the link in its caption.
+function imageFrom(node: Image, href?: string): NotionBlock {
+  const caption = node.alt || href;
   return {
     type: "image",
     image: {
       type: "external",
       external: { url: node.url },
-      ...(node.alt
+      ...(caption
         ? {
-            caption: [
-              { type: "text" as const, text: { content: node.alt } },
-            ],
+            caption: splitLongText([
+              { type: "text" as const, text: { content: caption, ...(href ? { link: { url: href } } : {}) } },
+            ]),
           }
         : {}),
     },
