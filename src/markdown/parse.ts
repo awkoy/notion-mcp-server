@@ -333,8 +333,10 @@ function pushPhrasing(
       const inner: RichText[] = [];
       for (const c of link.children) pushPhrasing(c, annotations, inner);
       const merged = mergeAdjacent(inner);
+      // Text standing in for an image must not bring along a link Notion would refuse.
+      const keepUrl = isWebUrl(link.url) || !hasImage(link);
       for (const r of merged) {
-        if (r.type === "text") r.text.link = { url: link.url };
+        if (r.type === "text" && keepUrl) r.text.link = { url: link.url };
         out.push(r);
       }
       return;
@@ -346,10 +348,23 @@ function pushPhrasing(
     case "break":
       out.push(textRT("\n", annotations));
       return;
+    case "image": {
+      // Where there is no room for an image block, keep the image as a link.
+      const label = node.alt || (/^data:/i.test(node.url) ? "image" : node.url);
+      if (!label) return;
+      const text = textRT(label, annotations);
+      if (text.type === "text" && isWebUrl(node.url)) text.text.link = { url: node.url };
+      out.push(text);
+      return;
+    }
     default:
-      // Unhandled inline (image inside paragraph already promoted; html tag, footnote, etc.)
+      // Unhandled inline (html tag, footnote, etc.)
       return;
   }
+}
+
+function hasImage(node: Nodes): boolean {
+  return node.type === "image" || ("children" in node && node.children.some(hasImage));
 }
 
 function textRT(content: string, annotations: Annotations): RichText {
