@@ -253,3 +253,129 @@ describe("parseMarkdownToBlocks — Notion text size limit", () => {
     expect(contents(b)).toEqual(["z".repeat(2000)]);
   });
 });
+
+describe("parseMarkdownToBlocks — <br>", () => {
+  const content = (md: string) => richText((parseMarkdownToBlocks(md) as Block[])[0]).map((r) => r.text.content).join("");
+
+  it("turns <br> into a newline", () => {
+    for (const br of ["<br>", "<br/>", "<br />", "<BR>"]) {
+      expect(content(`one${br}two`)).toBe("one\ntwo");
+    }
+    expect(content("**one<br>two**")).toBe("one\ntwo");
+  });
+
+  it("turns <br> in a table cell into a newline", () => {
+    const [table] = parseMarkdownToBlocks("| h |\n|---|\n| one<br>two |") as Block[];
+    expect(table.table.children[1].table_row.cells[0][0].text.content).toBe("one\ntwo");
+  });
+
+  it("does not double a newline written next to <br>", () => {
+    expect(content("a<br>\nb")).toBe("a\nb");
+    expect(content("a\n<br>b")).toBe("a\nb");
+    expect(content("a<br>\n<br>b")).toBe("a\n\nb");
+  });
+});
+
+describe("parseMarkdownToBlocks — images where Notion holds only text", () => {
+  const url = "https://x.io/i.png";
+  const runs = (rts: any[]) => rts.map((r) => [r.text.content, r.text.link?.url]);
+
+  it("keeps an image in a heading as a link", () => {
+    const [h] = parseMarkdownToBlocks(`# A ![logo](${url}) B`) as Block[];
+    expect(runs(richText(h))).toEqual([["A ", undefined], ["logo", url], [" B", undefined]]);
+  });
+
+  it("keeps an image in a table cell as a link, named by its url without alt", () => {
+    const [table] = parseMarkdownToBlocks(`| ![i](${url}) | ![](${url}) |\n|---|---|`) as Block[];
+    const cells = table.table.children[0].table_row.cells;
+    expect(cells.map(runs)).toEqual([[["i", url]], [[url, url]]]);
+  });
+
+  it("links a linked image to the outer link", () => {
+    const [h] = parseMarkdownToBlocks(`# [![badge](${url})](https://x.io/ci)`) as Block[];
+    expect(runs(richText(h))).toEqual([["badge", "https://x.io/ci"]]);
+  });
+
+  it("does not link to urls Notion refuses", () => {
+    const [h] = parseMarkdownToBlocks("# ![rel](./a.png) [![b](./b.png)](#top) ![](data:image/png;base64,AAAA)") as Block[];
+    expect(runs(richText(h))).toEqual([["rel b image", undefined]]);
+  });
+});
+
+describe("parseMarkdownToBlocks — images next to text", () => {
+  const url = "https://x.io/i.png";
+  const img = `![i](${url})`;
+  // A block as "type:text", images as "image:url", children in brackets.
+  const shape = (blocks: any[]): string[] =>
+    blocks.map((b) => {
+      const body = b[b.type];
+      const own = b.type === "image" ? body.external.url : (body.rich_text ?? []).map((r: any) => r.text.content).join("");
+      return `${b.type}:${own}${body.children ? `[${shape(body.children)}]` : ""}`;
+    });
+  const parse = (md: string) => shape(parseMarkdownToBlocks(md));
+
+  it("keeps every image of a paragraph", () => {
+    expect(parse("![a](https://x.io/1.png)\n![b](https://x.io/2.png)")).toEqual([
+      "image:https://x.io/1.png",
+      "image:https://x.io/2.png",
+    ]);
+  });
+
+  it("keeps the order of text and images", () => {
+    expect(parse(`See ${img} below`)).toEqual(["paragraph:See", `image:${url}`, "paragraph:below"]);
+    expect(parse(`${img}<br>after`)).toEqual([`image:${url}`, "paragraph:after"]);
+  });
+
+  it("keeps formatting on both sides of an image", () => {
+    const blocks = parseMarkdownToBlocks(`**x ${img} y**`) as Block[];
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "image", "paragraph"]);
+    expect(richText(blocks[0])[0].annotations.bold).toBe(true);
+    expect(richText(blocks[2])[0].annotations.bold).toBe(true);
+  });
+
+  it("puts the link of a linked image in its caption", () => {
+    for (const [md, text] of [[`[![b](${url})](https://x.io/ci)`, "b"], [`[![](${url})](https://x.io/ci)`, "https://x.io/ci"]]) {
+      const blocks = parseMarkdownToBlocks(md) as Block[];
+      expect(shape(blocks)).toEqual([`image:${url}`]);
+      expect(blocks[0].image.caption[0].text).toEqual({ content: text, link: { url: "https://x.io/ci" } });
+    }
+  });
+
+  it("keeps the link on the text of a link that holds an image", () => {
+    const blocks = parseMarkdownToBlocks(`[see ${img} here](https://x.io/ci)`) as Block[];
+    expect(shape(blocks)).toEqual(["paragraph:see", `image:${url}`, "paragraph:here"]);
+    expect(richText(blocks[0])[0].text.link.url).toBe("https://x.io/ci");
+    expect(richText(blocks[2])[0].text.link.url).toBe("https://x.io/ci");
+  });
+
+  it("makes images in list items and to-dos their children", () => {
+    expect(parse(`- a ${img} b\n  - c`)).toEqual([`bulleted_list_item:a[image:${url},paragraph:b,bulleted_list_item:c]`]);
+    expect(parse(`1. ${img}`)).toEqual([`numbered_list_item:[image:${url}]`]);
+    expect(parse(`- [x] done ${img}`)).toEqual([`to_do:done[image:${url}]`]);
+  });
+
+  it("keeps images in quotes", () => {
+    expect(parse(`> q ${img}`)).toEqual([`quote:q[image:${url}]`]);
+    expect(parse(`> ${img} q`)).toEqual([`quote:[image:${url},paragraph:q]`]);
+  });
+
+  it("keeps a relative image next to text as its alt text", () => {
+    expect(parse("see ![rel](./a.png) here")).toEqual(["paragraph:see rel here"]);
+  });
+});
+
+describe("parseMarkdownToBlocks — reference images", () => {
+  const def = "\n\n[r]: https://x.io/r.png";
+
+  it("turns ![alt][ref] into an image block", () => {
+    const [b] = parseMarkdownToBlocks(`![alt][r]${def}`) as Block[];
+    expect(b.type).toBe("image");
+    expect(b.image.external.url).toBe("https://x.io/r.png");
+    expect(b.image.caption[0].text.content).toBe("alt");
+  });
+
+  it("keeps the name when the definition is not a web url", () => {
+    const [b] = parseMarkdownToBlocks("see ![alt][r]\n\n[r]: ./a.png") as Block[];
+    expect(richText(b)[0].text.content).toBe("see alt");
+  });
+});
