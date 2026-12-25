@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.6.5] - 2026-12-25
+
+### Fixed
+
+- **Markdown images next to other content are kept.** An image that shared a paragraph with text or with another image was dropped without an error, and so was an image in a list item, quote, heading or table cell. A paragraph is now split around its images, and an image in a list item or quote becomes its child block. Notion holds only text in headings and table cells, so an image there becomes a link named by its alt text. A linked image keeps its link in the caption, and `![alt][ref]` works. Contributed by @kolinabir in #179.
+- **`<br>` in markdown is a line break.** `one<br>two` was written as `onetwo`. Contributed by @kolinabir in #179.
+
+### Changed
+
+- **`update_block` refuses markdown that mixes text and an image.** Such markdown is now several blocks, so the call fails with `markdown_multiblock`; before, it wrote the text and dropped the image. Use `append_blocks` for it.
+- Updated `@notionhq/client` to 5.35.2, the MCP SDK to 2.5.0 and `hono` to 4.13.28, which has security fixes.
+
 ## [3.6.4] - 2026-12-20
 
 ### Added
