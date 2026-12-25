@@ -403,6 +403,7 @@ describe("slimDataSource", () => {
 describe("slimUser", () => {
   it("includes person.email for person users", () => {
     const u = fx<Parameters<typeof slimUser>[0]>({
+      object: "user",
       id: "u1",
       type: "person",
       name: "Yara",
@@ -413,6 +414,7 @@ describe("slimUser", () => {
 
   it("includes bot.workspace_name for bot users", () => {
     const u = fx<Parameters<typeof slimUser>[0]>({
+      object: "user",
       id: "b1",
       type: "bot",
       name: "Bot",
@@ -423,6 +425,7 @@ describe("slimUser", () => {
 
   it("omits avatar_url and workspace_name when missing rather than serializing null", () => {
     const u = fx<Parameters<typeof slimUser>[0]>({
+      object: "user",
       id: "u2",
       type: "person",
       name: "Anon",
@@ -433,6 +436,7 @@ describe("slimUser", () => {
     expect(out).not.toHaveProperty("avatar_url");
 
     const bot = fx<Parameters<typeof slimUser>[0]>({
+      object: "user",
       id: "b2",
       type: "bot",
       name: "Bot",
