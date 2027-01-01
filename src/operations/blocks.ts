@@ -8,7 +8,7 @@ import type { OperationResult } from "./types.js";
 import { asSdk, type QueryMeetingNotesBody, type UpdateBlockBody } from "../utils/notion-types.js";
 import { appendBlockTree, PartialWriteError, type WrittenBlock } from "../utils/write-blocks.js";
 import { toErrorEnvelope } from "../utils/error.js";
-import { BLOCK_INPUT_SCHEMA } from "../schema/blocks.js";
+import { BLOCK_INPUT_SCHEMA, EMBED_BLOCK_REQUEST_SCHEMA, hasUploadedEmbed, uploadedEmbedEnabled } from "../schema/blocks.js";
 import { notionId } from "../schema/id.js";
 
 const VERBOSE = z.boolean().optional();
@@ -349,6 +349,12 @@ const UPDATE_DATA_SCHEMA = z.preprocess(
     .refine((v) => Object.hasOwn(v, v.type) && typeof v[v.type] === "object" && v[v.type] !== null, {
       message: "A block update is { type, <type>: { ...fields to change } }, e.g. { to_do: { checked: true } }.",
     })
+    .superRefine((v, ctx) => {
+      if (!hasUploadedEmbed(v.embed)) return;
+      if (!uploadedEmbedEnabled()) ctx.addIssue({ code: "custom", message: "Uploaded embeds require operator NOTION_ALLOW_HTML_EMBEDS=true." });
+      const parsed = EMBED_BLOCK_REQUEST_SCHEMA.safeParse(v);
+      if (!parsed.success) ctx.addIssue({ code: "custom", message: parsed.error.message });
+    })
 );
 
 const UpdateBlockParams = z
@@ -401,6 +407,13 @@ register({
       body = extractTypedBody(parsed[0] as BlockTypedBody);
     } else {
       body = extractTypedBody(data as BlockTypedBody);
+    }
+    if (hasUploadedEmbed(body.embed)) {
+      if (!uploadedEmbedEnabled()) return { ok: false, error: {
+        code: "html_embed_not_allowed", message: "Uploaded embeds require operator NOTION_ALLOW_HTML_EMBEDS=true.",
+      } };
+      const parsed = EMBED_BLOCK_REQUEST_SCHEMA.safeParse({ type: "embed", embed: body.embed });
+      if (!parsed.success) return { ok: false, error: { code: "validation_error", message: parsed.error.message } };
     }
     const notion = await getClient();
     const response = await notion.blocks.update(
